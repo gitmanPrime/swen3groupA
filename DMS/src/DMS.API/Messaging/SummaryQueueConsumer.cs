@@ -20,9 +20,10 @@ public sealed class SummaryQueueConsumer(RabbitMqConnection connection, IOptions
         var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += async (_, delivery) =>
         {
+            DocumentSummaryResult? result = null;
             try
             {
-                var result = JsonSerializer.Deserialize<DocumentSummaryResult>(delivery.Body.Span);
+                result = JsonSerializer.Deserialize<DocumentSummaryResult>(delivery.Body.Span);
                 if (result is null || result.DocumentId == Guid.Empty || string.IsNullOrWhiteSpace(result.Summary))
                     throw new JsonException("Summary message must contain a document ID and summary.");
 
@@ -33,7 +34,7 @@ public sealed class SummaryQueueConsumer(RabbitMqConnection connection, IOptions
             }
             catch (Exception ex) when (ex is JsonException or NotFoundException or ValidationException)
             {
-                logger.LogWarning(ex, "Discarding invalid or obsolete summary message {DeliveryTag}", delivery.DeliveryTag);
+                logger.LogWarning(ex, "Discarding invalid or obsolete summary for document {DocumentId} (delivery {DeliveryTag})", result?.DocumentId, delivery.DeliveryTag);
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -42,7 +43,7 @@ public sealed class SummaryQueueConsumer(RabbitMqConnection connection, IOptions
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Could not store summary message {DeliveryTag}; retrying", delivery.DeliveryTag);
+                logger.LogError(ex, "Could not store summary for document {DocumentId} (delivery {DeliveryTag}); retrying", result?.DocumentId, delivery.DeliveryTag);
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);   // Just chose a random delay to avoid spamming the database

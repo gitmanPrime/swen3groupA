@@ -150,7 +150,9 @@ public class GenAiWorker(
                     using var scope = serviceScopeFactory.CreateScope();
                     var summarizer = scope.ServiceProvider.GetRequiredService<IGenAiSummarizer>();
 
+                    logger.LogInformation("Requesting GenAI summary for document {DocumentId}", ocrResult.DocumentId);
                     var summary = await summarizer.SummarizeAsync(ocrResult.Text, stoppingToken);
+                    logger.LogInformation("Received GenAI summary for document {DocumentId}", ocrResult.DocumentId);
 
                     var summaryResult = new DocumentSummaryResult(ocrResult.DocumentId, summary);
 
