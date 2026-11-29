@@ -6,6 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "scheme": "dms-mobile",
     "ios": {
       "supportsTablet": true
     },
@@ -16,6 +17,7 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
+      "package": "at.swen3.dms.mobile",
       "predictiveBackGestureEnabled": false
     },
     "web": {
