@@ -1,12 +1,38 @@
 import { StatusBar } from 'expo-status-bar';
 import { BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { sampleDocuments } from './sample-documents';
+import { loadSampleDocuments, type DocumentListItem } from './sample-documents';
 import { useEffect, useState } from 'react';
+
+type DocumentListState =
+    | { status: 'loading' }
+    | { status: 'ready'; documents: DocumentListItem[] }
+    | { status: 'error' };
 
 export default function App() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
-    const selectedDocument = sampleDocuments.find((document) => document.id === selectedId);
+    const [list, setList] = useState<DocumentListState>({ status: 'loading' });
+    const [attempt, setAttempt] = useState(0);
+
+    const documents = list.status === 'ready' ? list.documents : [];
+    const selectedDocument = documents.find((document) => document.id === selectedId);
+
+    useEffect(() => {
+        let active = true;
+
+        loadSampleDocuments().then(
+            (loadedDocuments) => {
+                if (active) setList({ status: 'ready', documents: loadedDocuments });
+            },
+            () => {
+                if (active) setList({ status: 'error' });
+            },
+        );
+
+        return () => {
+            active = false;
+        };
+    }, [attempt]);
 
     useEffect(() => {
         if (selectedId === null) return;
@@ -55,11 +81,29 @@ export default function App() {
                         </Text>
 
                         <FlatList
-                            data={sampleDocuments}
+                            data={documents}
                             keyExtractor={(document) => document.id}
-                            ListEmptyComponent={
-                                <Text style={styles.secondary}>No documents yet.</Text>
-                            }
+                                ListEmptyComponent={
+                                    list.status === 'error' ? (
+                                        <>
+                                            <Text style={styles.secondary}>Could not load documents.</Text>
+                                            <Pressable
+                                                accessibilityRole="button"
+                                                style={styles.backButton}
+                                                onPress={() => {
+                                                    setList({ status: 'loading' });
+                                                    setAttempt((previous) => previous + 1);
+                                                }}
+                                            >
+                                                <Text style={styles.backLabel}>Retry</Text>
+                                            </Pressable>
+                                        </>
+                                    ) : (
+                                        <Text style={styles.secondary} accessibilityLiveRegion="polite">
+                                            {list.status === 'loading' ? 'Loading documents…' : 'No documents yet.'}
+                                        </Text>
+                                    )
+                                }
                             renderItem={({ item }) => (
                                 <Pressable
                                     accessibilityRole="button"

@@ -1,4 +1,4 @@
-type DocumentListItem = {
+export type DocumentListItem = {
     id: string;
     fileName: string;
     description: string | null;
@@ -19,3 +19,7 @@ export const sampleDocuments: DocumentListItem[] = [
         summary: null,
     },
 ];
+
+export async function loadSampleDocuments(): Promise<DocumentListItem[]> {
+    return sampleDocuments;
+}
