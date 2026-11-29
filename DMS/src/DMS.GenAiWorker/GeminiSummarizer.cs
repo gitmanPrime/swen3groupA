@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
+using System.Net;
 
 namespace DMS.GenAiWorker
 {
@@ -48,30 +49,33 @@ namespace DMS.GenAiWorker
             var client = httpClientFactory.CreateClient(nameof(GeminiSummarizer));
             client.Timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds);
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-            request.Headers.Add("x-goog-api-key", _options.ApiKey);
-            request.Content = new StringContent(
-                JsonSerializer.Serialize(payload),
-                Encoding.UTF8,
-                "application/json");
-
-            using var response = await client.SendAsync(request, cancellationToken);
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
+            var requestBody = JsonSerializer.Serialize(payload);
+            for (var attempt = 1; ; attempt++)
             {
-                logger.LogError("GenAI API returned status {StatusCode}", (int)response.StatusCode);
-                throw new HttpRequestException($"Gemini API request failed with status {(int)response.StatusCode}.");
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+                    request.Headers.Add("x-goog-api-key", _options.ApiKey);
+                    request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+                    using var response = await client.SendAsync(request, cancellationToken);
+
+                    if (!response.IsSuccessStatusCode)
+                        throw new HttpRequestException($"Gemini API request failed with status {(int)response.StatusCode}.", null, response.StatusCode);
+
+                    var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                    var summary = ExtractTextFromResponse(responseBody);
+                    if (string.IsNullOrWhiteSpace(summary))
+                        throw new InvalidOperationException("Gemini API returned an empty summary.");
+
+                    return summary.Trim();
+                }
+                catch (Exception ex) when (attempt < 3 && !cancellationToken.IsCancellationRequested &&
+                    (ex is HttpRequestException http && (http.StatusCode is null or HttpStatusCode.TooManyRequests || (int)http.StatusCode >= 500) || ex is OperationCanceledException))
+                {
+                    logger.LogWarning(ex, "Temporary GenAI request failure on attempt {Attempt}; retrying", attempt);
+                    await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                }
             }
-
-            var summary = ExtractTextFromResponse(responseBody);
-
-            if (string.IsNullOrWhiteSpace(summary))
-            {
-                throw new InvalidOperationException("Gemini API returned an empty summary.");
-            }
-
-            return summary.Trim();
         }
 
         private static string BuildPrompt(string text, bool wasTruncated)

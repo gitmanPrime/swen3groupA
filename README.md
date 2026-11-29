@@ -338,4 +338,6 @@ We track our work on the [Kanban board](https://github.com/users/gitmanPrime/pro
 
 The OCR worker sends each result to separate indexing (`ocr.results`) and GenAI (`ocr.genai`) queues. The GenAI worker publishes its result to `genai.summaries`; the API stores it on the matching document and acknowledges the message after saving. Database failures are retried, while invalid messages and summaries for deleted documents are discarded. A retry can deliver an OCR result more than once.
 
+The GenAI worker retries connection failures, timeouts, rate limits and server errors up to three attempts, with a short delay. Other API errors and invalid responses are not retried. If processing still fails, it is logged and the message is rejected without requeueing; the document remains available without a summary. There is currently no automatic recovery after these attempts are exhausted.
+
 `GET /api/documents/{id}` returns the nullable `summary` field. An authenticated client can also replace it with `PUT /api/documents/{id}/summary` and a JSON body such as `{"summary":"A short summary."}`. The database migration adds the nullable field to existing documents automatically when the API starts.
