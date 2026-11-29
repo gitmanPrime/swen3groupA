@@ -333,3 +333,9 @@ We track our work on the [Kanban board](https://github.com/users/gitmanPrime/pro
 - **Test Architecture Refactoring:** Moving from a single monolithic test project to layer-specific test projects (`DMS.BLL.UnitTests`, `DMS.API.UnitTests`) significantly improved project modularity and aligned the testing structure with our Onion Architecture layers.
 - **Benefits of Onion Architecture:** Strictly adhering to the Dependency Inversion Principle ensures that business logic remains completely independent of frameworks and infrastructure. This not only facilitates unit testing via mocks but also makes future changes (such as replacing local file storage with MinIO) risk-free.
 - **Namespace and Dependency Management during Refactorings:** Splitting test projects highlighted the importance of precise project references to avoid naming conflicts (such as duplicate options classes) and compiler errors.
+
+### Document summaries
+
+The OCR worker sends each result to separate indexing (`ocr.results`) and GenAI (`ocr.genai`) queues. The GenAI worker publishes its result to `genai.summaries`; the API stores it on the matching document and acknowledges the message after saving. Database failures are retried, while invalid messages and summaries for deleted documents are discarded. A retry can deliver an OCR result more than once.
+
+`GET /api/documents/{id}` returns the nullable `summary` field. An authenticated client can also replace it with `PUT /api/documents/{id}/summary` and a JSON body such as `{"summary":"A short summary."}`. The database migration adds the nullable field to existing documents automatically when the API starts.

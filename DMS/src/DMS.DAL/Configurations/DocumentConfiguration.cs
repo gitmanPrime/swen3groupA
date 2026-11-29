@@ -33,6 +33,9 @@ public class DocumentConfiguration : IEntityTypeConfiguration<Document>
             .HasColumnName("description")
             .HasMaxLength(2000);
 
+        builder.Property(d => d.Summary)
+            .HasColumnName("summary");
+
         builder.Property(d => d.Status)
             .HasColumnName("status")
             .HasConversion<string>()

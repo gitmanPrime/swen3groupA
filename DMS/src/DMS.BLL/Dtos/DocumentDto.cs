@@ -11,4 +11,5 @@ public record DocumentDto(
     string? Description,
     DocumentStatus Status,
     IReadOnlyList<Guid> CollectionIds,
-    IReadOnlyList<Guid> TagIds);
+    IReadOnlyList<Guid> TagIds,
+    string? Summary);

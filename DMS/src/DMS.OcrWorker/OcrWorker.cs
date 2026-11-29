@@ -30,7 +30,10 @@ namespace DMS.OcrWorker
                 ClientProvidedName = "dms-ocr-worker"
             };
 
-            if (string.IsNullOrWhiteSpace(_options.ResultQueueName) ||
+            if (string.IsNullOrWhiteSpace(_options.GenAiQueueName) ||
+                string.Equals(_options.GenAiQueueName, _options.QueueName, StringComparison.Ordinal) ||
+                string.Equals(_options.GenAiQueueName, _options.ResultQueueName, StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(_options.ResultQueueName) ||
                 string.Equals(_options.QueueName, _options.ResultQueueName, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
@@ -65,6 +68,14 @@ namespace DMS.OcrWorker
 
                         await channel.QueueDeclareAsync(
                             queue: _options.ResultQueueName,
+                            durable: true,
+                            exclusive: false,
+                            autoDelete: false,
+                            arguments: null,
+                            cancellationToken: stoppingToken);
+
+                        await channel.QueueDeclareAsync(
+                            queue: _options.GenAiQueueName,
                             durable: true,
                             exclusive: false,
                             autoDelete: false,
@@ -222,6 +233,14 @@ namespace DMS.OcrWorker
                                 ContentType = "application/json",
                                 Persistent = true
                             },
+                            body: JsonSerializer.SerializeToUtf8Bytes(result),
+                            cancellationToken: stoppingToken);
+
+                        await channel.BasicPublishAsync(
+                            exchange: string.Empty,
+                            routingKey: _options.GenAiQueueName,
+                            mandatory: true,
+                            basicProperties: new BasicProperties { ContentType = "application/json", Persistent = true },
                             body: JsonSerializer.SerializeToUtf8Bytes(result),
                             cancellationToken: stoppingToken);
 

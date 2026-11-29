@@ -65,6 +65,10 @@ namespace DMS.DAL.Migrations
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("description");
 
+                    b.Property<string>("Summary")
+                        .HasColumnType("text")
+                        .HasColumnName("summary");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(255)

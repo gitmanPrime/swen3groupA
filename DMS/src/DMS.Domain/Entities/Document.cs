@@ -17,6 +17,8 @@ public class Document
 
     public string? Description { get; set; }
 
+    public string? Summary { get; set; }
+
     public DocumentStatus Status { get; set; } = DocumentStatus.Uploaded;
 
     /// <summary>

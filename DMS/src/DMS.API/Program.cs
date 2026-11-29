@@ -40,9 +40,11 @@ builder.Services.AddOptions<RabbitMqOptions>()
     .Validate(settings => !string.IsNullOrWhiteSpace(settings.UserName), "RabbitMQ username is required.")
     .Validate(settings => !string.IsNullOrWhiteSpace(settings.Password), "RabbitMQ password is required.")
     .Validate(settings => !string.IsNullOrWhiteSpace(settings.QueueName), "RabbitMQ queue name is required.")
+    .Validate(settings => !string.IsNullOrWhiteSpace(settings.SummaryQueueName) && settings.SummaryQueueName != settings.QueueName, "A distinct summary queue name is required.")
     .ValidateOnStart();
 builder.Services.AddSingleton<RabbitMqConnection>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<RabbitMqConnection>());
+builder.Services.AddHostedService<SummaryQueueConsumer>();
 builder.Services.AddSingleton<IOcrQueuePublisher>(provider => new OcrQueuePublisher(
     provider.GetRequiredService<RabbitMqConnection>().Connection,
     provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<RabbitMqOptions>>(),

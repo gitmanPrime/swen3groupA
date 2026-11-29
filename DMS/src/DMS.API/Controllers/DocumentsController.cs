@@ -67,6 +67,13 @@ public class DocumentsController(IDocumentService documents) : ControllerBase
         return Ok(await documents.GetByIdAsync(id, cancellationToken));
     }
 
+    /// <summary>Stores or replaces a generated summary.</summary>
+    [HttpPut("{id:guid}/summary")]
+    public async Task<ActionResult<DocumentDto>> SetSummary(Guid id, [FromBody] SetDocumentSummaryRequest request, CancellationToken cancellationToken)
+    {
+        return Ok(await documents.SetSummaryAsync(id, request.Summary, cancellationToken));
+    }
+
     /// <summary>Downloads the original file of a document.</summary>
     [HttpGet("{id:guid}/download")]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
