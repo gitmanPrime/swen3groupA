@@ -81,6 +81,66 @@ the defaults for both the initializer and the indexing worker. The default URL
 inside Compose is `http://elasticsearch:9200`. From the host, use
 `http://127.0.0.1:9200`.
 
+## Run the mobile app on Windows
+
+The Expo development build in DMS/mobile currently uses sample documents and
+summaries. You can run these screens before starting Docker. Keycloak login and
+live document requests are part of the REST API integration.
+
+1. Install Node.js 24 LTS, a JDK (the Expo Windows guide uses JDK 17), and
+   [Android Studio](https://developer.android.com/studio). In Android Studio's
+   SDK Manager, install Android SDK Platform 37 (the compile SDK for Expo SDK
+   58), Android SDK Platform-Tools, and Android Emulator. Create and start a
+   virtual Android device in Device Manager. See the
+   [Expo Windows setup guide](https://docs.expo.dev/workflow/android-studio-emulator/).
+2. In PowerShell, use the SDK location shown by Android Studio if it differs
+   from the default below. Wait until adb lists the emulator as device.
+
+   ~~~powershell
+   $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+   $env:Path = "$env:ANDROID_HOME\platform-tools;$env:Path"
+   java -version
+   adb devices
+   ~~~
+
+3. From the repository root, install dependencies from the lockfile, check
+   TypeScript, and build and launch the app on the emulator.
+
+   ~~~powershell
+   Set-Location DMS/mobile
+   npm.cmd ci
+   npx.cmd tsc --noEmit
+   npx.cmd expo run:android --device --port 8085
+   ~~~
+
+   Select the running emulator if prompted. The Documents screen should show
+   Project brief.pdf and Meeting notes.pdf. Open each item, check that the
+   first has a summary and the second says No summary available, then return
+   to the list.
+
+For TypeScript-only changes after the first install, run
+`npx.cmd expo start --dev-client --port 8085` from DMS/mobile and press A
+to open the installed app. Rebuild with expo run:android after changing native
+dependencies or native app settings. Port 8085 keeps Metro separate from the
+DMS API on 8081.
+
+### Windows native build path errors
+
+If Ninja reports Filename longer than 260 characters, make sure Windows long
+paths are enabled and install CMake 3.31.6 in Android Studio's SDK Manager
+under SDK Tools > Show Package Details. Set this in your user Gradle
+configuration (%USERPROFILE%\.gradle\gradle.properties):
+
+~~~properties
+android.cmakeVersion=3.31.6
+~~~
+
+After a failed build with the old CMake, remove or rename the generated
+DMS/mobile/android/app/.cxx and DMS/mobile/android/app/build folders before
+running expo run:android again. Check for Overriding CMake version: 3.31.6 in
+the build output. See the
+[Expo Windows long-path guide](https://docs.expo.dev/troubleshooting/windows-long-paths/).
+
 ## Contributors
  - **at-fhtw** - Abdulah Tepsurkaev (if24b293)
  - **gitmanPrime** - Michael Kovacevic (if23b015)
