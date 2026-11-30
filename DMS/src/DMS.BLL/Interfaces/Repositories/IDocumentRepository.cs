@@ -13,6 +13,7 @@ public interface IDocumentRepository
     Task AddAsync(Document document, CancellationToken cancellationToken = default);
 
     void Update(Document document);
+    Task<int> SaveSummaryAsync(Guid id, string summary, CancellationToken cancellationToken);
 
     void Remove(Document document);
 

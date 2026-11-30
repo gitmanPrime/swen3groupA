@@ -8,4 +8,5 @@ public class RabbitMqOptions
     public string Password { get; set; } = string.Empty;
     public string QueueName { get; set; } = string.Empty;
     public string ResultQueueName { get; set; } = "ocr.results";
+    public string? GenAiQueueName { get; set; }
 }

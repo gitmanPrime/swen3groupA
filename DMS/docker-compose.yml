@@ -98,6 +98,7 @@ services:
       RabbitMQ__Password: ${RABBITMQ_PASSWORD:-dms}
       RabbitMQ__QueueName: ocr.documents
       RabbitMQ__ResultQueueName: ocr.results
+      RabbitMQ__GenAiQueueName: genai.ocr.results
     restart: unless-stopped
 
   indexing-worker:
@@ -200,7 +201,7 @@ services:
       RabbitMQ__Port: 5672
       RabbitMQ__UserName: ${RABBITMQ_USER:-dms}
       RabbitMQ__Password: ${RABBITMQ_PASSWORD:-dms}
-      RabbitMQ__QueueName: ocr.results
+      RabbitMQ__QueueName: genai.ocr.results
       RabbitMQ__SummaryQueueName: genai.summaries
       GenAi__ApiKey: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
       GenAi__Model: ${GEMINI_MODEL:-gemini-3.5-flash-lite}

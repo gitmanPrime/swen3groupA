@@ -81,6 +81,110 @@ the defaults for both the initializer and the indexing worker. The default URL
 inside Compose is `http://elasticsearch:9200`. From the host, use
 `http://127.0.0.1:9200`.
 
+## Run the mobile app on Windows
+
+The Expo development build in `DMS/mobile` signs in through Keycloak and
+displays documents, details, and stored AI summaries from the running DMS API.
+
+1. Install Node.js 24 LTS, JDK 17, and
+   [Android Studio](https://developer.android.com/studio).
+
+   If you need JDK 17, run `winget install --exact --id Microsoft.OpenJDK.17`.
+   Open a new PowerShell window afterward and check `java -version`. If Java
+   is missing from `PATH`, set `JAVA_HOME` to your JDK 17 installation folder
+   and add its `bin` directory to `PATH`.
+
+   During Android Studio installation, include Android Virtual Device.
+   On first launch, choose Standard setup, accept the licenses, and wait
+   for the SDK downloads to finish.
+
+   From the welcome screen, open More Actions > SDK Manager.
+   Install the following components:
+
+   - SDK Platforms: Android SDK Platform 37.
+   - SDK Tools: Android SDK Build-Tools 37.0.0, Android SDK Platform-Tools,
+     and Android Emulator.
+
+   Click Apply and accept any additional licenses. Note the Android SDK
+   Location shown in SDK Manager; use this path in step 2.
+
+   Open More Actions > Virtual Device Manager, create a Pixel virtual
+   device, download its recommended system image, and start it.
+   Wait until the Android home screen appears.
+
+   See the [Expo Windows setup guide](https://docs.expo.dev/workflow/android-studio-emulator/).
+
+2. In PowerShell, use the SDK location shown by Android Studio if it differs
+   from the default below. Wait until adb lists the emulator as device.
+
+   ~~~powershell
+   $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+   $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+   java -version
+   adb devices
+   ~~~
+
+   These settings apply to the current PowerShell window. Run the remaining
+   commands in that window, or repeat this step in a new one.
+
+3. Start the Docker Compose stack as described above. Set `GEMINI_API_KEY` in
+   `DMS/.env` to your Gemini API key to generate summaries. Keep the key local.
+   On an existing Keycloak installation, open realm `dms` → **Clients** →
+   **dms-frontend** → **Settings** and add `dms-mobile://oauth` under **Valid
+   redirect URIs**. A fresh realm gets the redirect from the import file.
+
+4. Forward the API and Keycloak ports from the emulator to the Windows host.
+   Repeat these two commands after restarting the emulator:
+
+   ~~~powershell
+   adb reverse tcp:8081 tcp:8081
+   adb reverse tcp:8082 tcp:8082
+   ~~~
+
+5. From the repository root, install dependencies from the lockfile, check
+   TypeScript, and build and launch the app on the emulator.
+
+   ~~~powershell
+   Set-Location DMS/mobile
+   npm.cmd ci
+   npx.cmd tsc --noEmit
+   npx.cmd expo run:android --device --port 8085
+   ~~~
+
+   Select the running emulator if prompted. In the app, tap **Sign in** and
+   log in with `student` / `student`. Upload a PDF in the web app, then tap
+   **Refresh** in the mobile app and open the document. Tap **Refresh details**
+   after processing to display its generated summary. Documents without a
+   stored summary show **No summary available yet**.
+
+For TypeScript-only changes after the first install, run
+`npx.cmd expo start --dev-client --port 8085` from DMS/mobile and press A
+to open the installed app. Rebuild with expo run:android after changing native
+dependencies or native app settings. Port 8085 keeps Metro separate from the
+DMS API on 8081.
+
+### Windows native build path errors
+
+If Ninja reports `Filename longer than 260 characters`, check whether Windows
+long paths are enabled:
+
+~~~powershell
+Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled
+~~~
+
+If it returns `1`, continue. Otherwise, follow the
+[Expo Windows long-path guide](https://docs.expo.dev/troubleshooting/windows-long-paths/)
+to enable it. Install **CMake 3.31.6** under **SDK Manager → SDK Tools → Show
+Package Details**. Add this to `%USERPROFILE%\.gradle\gradle.properties`:
+
+~~~properties
+android.cmakeVersion=3.31.6
+~~~
+
+After a failed build with the old CMake, remove or rename the generated
+`DMS/mobile/android/app/.cxx` and `DMS/mobile/android/app/build` folders before
+running the build again. Look for `Overriding CMake version: 3.31.6` in the output.
+
 ## Contributors
  - **at-fhtw** - Abdulah Tepsurkaev (if24b293)
  - **gitmanPrime** - Michael Kovacevic (if23b015)
