@@ -40,6 +40,37 @@ jobs:
 
       - name: Run tests
         run: npm test -- --watch=false
+
+  mobile:
+    name: Android TypeScript and bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: DMS/mobile
+    env:
+      EXPO_OFFLINE: '1'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.14.0'
+          cache: npm
+          cache-dependency-path: DMS/mobile/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check TypeScript
+        run: npx --no-install tsc --noEmit
+
+      - name: Bundle Android JavaScript
+        run: npx --no-install expo export --platform android
+
   backend:
     name: Backend build and tests
     runs-on: ubuntu-latest

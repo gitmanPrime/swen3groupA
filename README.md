@@ -7,15 +7,24 @@ commands from the extracted repository root. No local Node.js or .NET SDK is
 needed for the Docker setup.
 
 ```powershell
-# First run only: create local demo settings; keep an existing .env.
-Copy-Item DMS/.env.example DMS/.env
+if (-not (Test-Path DMS/.env)) { Copy-Item DMS/.env.example DMS/.env }
+```
+
+On Linux/macOS, use `cp DMS/.env.example DMS/.env` if `.env` does not exist.
+Use the example settings for local PostgreSQL, Keycloak, RabbitMQ, MinIO, and
+Elasticsearch. If you have an older `.env`, add any missing settings from
+the example and preserve your existing credentials.
+
+Replace the `GEMINI_API_KEY` placeholder in `DMS/.env` with a Gemini API key
+before testing document summaries. Compose maps it to the GenAI worker. Set
+`GEMINI_MODEL` only if you need to override the Compose default. Keep the
+real key in your local `.env`.
+
+```powershell
 docker compose -f DMS/docker-compose.yml build
 docker compose -f DMS/docker-compose.yml up -d --wait
 ```
 
-On Linux/macOS, use `cp DMS/.env.example DMS/.env` for the first command.
-If you already have a `DMS/.env`, add `MINIO_ROOT_USER` and
-`MINIO_ROOT_PASSWORD` to it. The example values are for local assessment.
 Compose builds MinIO from a pinned upstream release.
 Allow Keycloak extra time on first startup; `--wait` does not check its login
 readiness. Inspect startup with `docker compose -f DMS/docker-compose.yml logs keycloak`.
@@ -81,6 +90,11 @@ the defaults for both the initializer and the indexing worker. The default URL
 inside Compose is `http://elasticsearch:9200`. From the host, use
 `http://127.0.0.1:9200`.
 
+### Verify Sprint 5 document summaries
+
+Follow the [Sprint 5 verification guide](docs/sprint-5-verification.md) to
+check PDF upload, OCR, Gemini summarization, and retrieval in the Android app.
+
 ## Run the mobile app on Windows
 
 The Expo development build in `DMS/mobile` signs in through Keycloak and
@@ -127,8 +141,7 @@ displays documents, details, and stored AI summaries from the running DMS API.
    These settings apply to the current PowerShell window. Run the remaining
    commands in that window, or repeat this step in a new one.
 
-3. Start the Docker Compose stack as described above. Set `GEMINI_API_KEY` in
-   `DMS/.env` to your Gemini API key to generate summaries. Keep the key local.
+3. Configure and start the Docker Compose stack as described above.
    On an existing Keycloak installation, open realm `dms` → **Clients** →
    **dms-frontend** → **Settings** and add `dms-mobile://oauth` under **Valid
    redirect URIs**. A fresh realm gets the redirect from the import file.
@@ -152,8 +165,9 @@ displays documents, details, and stored AI summaries from the running DMS API.
    ~~~
 
    Select the running emulator if prompted. In the app, tap **Sign in** and
-   log in with `student` / `student`. Upload a PDF in the web app, then tap
-   **Refresh** in the mobile app and open the document. Tap **Refresh details**
+   log in with `student` / `student`. If Chrome asks you to sign in on first
+   launch, skip account setup to continue to Keycloak. Upload a PDF in the web
+   app, then tap **Refresh** in the mobile app and open it. Tap **Refresh details**
    after processing to display its generated summary. Documents without a
    stored summary show **No summary available yet**.
 
@@ -311,6 +325,8 @@ REST API integration, Keycloak authentication, and container deployment are impl
   The OCR message includes that same key so a worker can read the object
   from `http://minio:9000` with MinIO credentials. Existing uploads remain
   available through the API from the `dms_data` volume.
+- Sprint 5: Gemini generates summaries from OCR results. The API stores
+  summaries in PostgreSQL and exposes them to the Expo Android app.
 - Frontend installation, development, build, and testing instructions
   are available in [DMS/frontend/README.md](DMS/frontend/README.md).
 
@@ -318,8 +334,9 @@ REST API integration, Keycloak authentication, and container deployment are impl
 
 At sprint submission time, create an annotated `sprint-N` tag on the approved
 commit from `main` and push the tag. The Sprint release workflow runs frontend
-and backend builds and tests, plus a Docker Compose startup check. When those
-checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the tag.
+and backend builds and tests, Android TypeScript and bundle checks, and Docker
+Compose startup checks. When those checks pass, it publishes `dms-sprint-N.zip`
+with the GitHub release for the tag.
 
 | Tag | Sprint | Description |
 |-----|--------|-------------|
@@ -327,6 +344,11 @@ checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the ta
 | sprint-2 | Sprint 2 | Angular frontend, Docker Compose deployment, and Keycloak login |
 | sprint-3 | Sprint 3 | API security, error handling, RabbitMQ OCR queue, and OCR worker |
 | sprint-4 | Sprint 4 | MinIO document storage, PDF OCR, Elasticsearch indexing, and document content search |
+| sprint-5 | Sprint 5 | Gemini document summaries, persistent summary retrieval, and the Android app |
+
+For Sprint 5, download `dms-sprint-5.zip` from the `sprint-5` release and
+upload that archive to Moodle. It contains the tracked project source and
+`DMS/.env.example`; create `DMS/.env` locally after extracting it.
 
 ### Technology versions (introduced in Sprint 1)
 - .NET 10 SDK 10.0.401, target framework net10.0.
@@ -347,10 +369,6 @@ checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the ta
 - Use Vitest for Angular component tests.
 - Frontend CI runs dependency installation, production build,
   and tests through GitHub Actions.
-
-## Planned Technologies
-These technologies are planned but are not yet integrated:
-- A GenAI API for generating summaries.
 
 ## Local authentication server
 
