@@ -43,6 +43,7 @@ builder.Services.AddOptions<RabbitMqOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<RabbitMqConnection>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<RabbitMqConnection>());
+builder.Services.AddHostedService<DocumentSummaryConsumer>();
 builder.Services.AddSingleton<IOcrQueuePublisher>(provider => new OcrQueuePublisher(
     provider.GetRequiredService<RabbitMqConnection>().Connection,
     provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<RabbitMqOptions>>(),

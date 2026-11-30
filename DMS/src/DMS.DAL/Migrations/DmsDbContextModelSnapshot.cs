@@ -91,6 +91,10 @@ namespace DMS.DAL.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("uploaded_at_utc");
 
+                    b.Property<string>("Summary")
+                        .HasColumnType("text")
+                        .HasColumnName("summary");
+
                     b.HasKey("Id");
 
                     b.ToTable("documents", (string)null);

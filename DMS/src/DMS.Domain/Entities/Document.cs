@@ -16,6 +16,7 @@ public class Document
     public DateTime UploadedAt { get; private set; } = DateTime.UtcNow;
 
     public string? Description { get; set; }
+    public string? Summary { get; private set; }
 
     public DocumentStatus Status { get; set; } = DocumentStatus.Uploaded;
 
