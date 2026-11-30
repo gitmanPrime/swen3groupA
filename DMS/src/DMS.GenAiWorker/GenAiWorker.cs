@@ -25,8 +25,7 @@ public class GenAiWorker(
         if (string.IsNullOrWhiteSpace(_rabbitMqOptions.SummaryQueueName) ||
             string.Equals(_rabbitMqOptions.QueueName, _rabbitMqOptions.SummaryQueueName, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException(
-                "RabbitMQ requires a summary queue distinct from the input OCR result queue.");
+            throw new InvalidOperationException("RabbitMQ requires a summary queue distinct from the input OCR result queue.");
         }
 
         var factory = new ConnectionFactory
@@ -54,6 +53,16 @@ public class GenAiWorker(
                             publisherConfirmationsEnabled: true,
                             publisherConfirmationTrackingEnabled: true),
                         cancellationToken: stoppingToken);
+
+                    channel.BasicReturnAsync += (_, args) =>
+                    {
+                        logger.LogError(
+                            "Message returned by RabbitMQ broker for routing key '{RoutingKey}' with reply code {ReplyCode} ({ReplyText}).",
+                            args.RoutingKey,
+                            args.ReplyCode,
+                            args.ReplyText);
+                        return Task.CompletedTask;
+                    };
 
                     await channel.QueueDeclareAsync(
                         queue: _rabbitMqOptions.QueueName,
@@ -186,6 +195,23 @@ public class GenAiWorker(
                     catch (Exception ex)
                     {
                         logger.LogWarning(ex, "Could not requeue cancelled GenAI message.");
+                    }
+                }
+                catch (TimeoutException ex)
+                {
+                    logger.LogError(
+                        ex,
+                        "GenAI summarization timed out for document {DocumentId} (delivery {DeliveryTag}).",
+                        ocrResult?.DocumentId,
+                        ea.DeliveryTag);
+
+                    try
+                    {
+                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                    }
+                    catch (Exception nackException)
+                    {
+                        logger.LogWarning(nackException, "Failed to reject timed-out GenAI message.");
                     }
                 }
                 catch (Exception ex)
