@@ -60,8 +60,8 @@ namespace DMS.GenAiWorker
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogError("GenAI API returned status {StatusCode}: {ResponseBody}", (int)response.StatusCode, responseBody);
-                throw new HttpRequestException($"Gemini API request failed with status {(int)response.StatusCode} {response.ReasonPhrase}).");
+                logger.LogError("GenAI API returned status {StatusCode}", (int)response.StatusCode);
+                throw new HttpRequestException($"Gemini API request failed with status {(int)response.StatusCode}.");
             }
 
             var summary = ExtractTextFromResponse(responseBody);
