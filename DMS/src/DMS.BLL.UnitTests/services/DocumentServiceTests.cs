@@ -53,6 +53,61 @@ public class DocumentServiceTests
         return document;
     }
 
+    [Fact]
+    public async Task SetSummary_ExistingDocument_SavesAndReturnsSummary()
+    {
+        const string summary = "A generated summary.";
+        var document = NewDocument();
+        typeof(Document).GetProperty(nameof(Document.Summary))!.SetValue(document, summary);
+
+        _documents.Setup(d => d.SaveSummaryAsync(document.Id, summary, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(1);
+        _documents.Setup(d => d.GetByIdAsync(document.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(document);
+
+        var result = await CreateSut().SetSummaryAsync(document.Id, summary);
+
+        Assert.Equal(summary, result.Summary);
+        Assert.Equal("A report", result.Description);
+        Assert.Equal("report.pdf", result.FileName);
+        _documents.Verify(
+            d => d.SaveSummaryAsync(document.Id, summary, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task SetSummary_EmptySummary_DoesNotSave(string? summary)
+    {
+        await Assert.ThrowsAsync<ValidationException>(
+            () => CreateSut().SetSummaryAsync(Guid.NewGuid(), summary));
+
+        _documents.Verify(
+            d => d.SaveSummaryAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task SetSummary_MissingDocument_ThrowsNotFound()
+    {
+        var id = Guid.NewGuid();
+        _documents.Setup(d => d.SaveSummaryAsync(id, "Summary", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => CreateSut().SetSummaryAsync(id, "Summary"));
+    }
+
+    [Fact]
+    public async Task SetSummary_SaveFails_PropagatesFailure()
+    {
+        var id = Guid.NewGuid();
+        _documents.Setup(d => d.SaveSummaryAsync(id, "Summary", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Database error"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateSut().SetSummaryAsync(id, "Summary"));
+    }
+
     // ---------- Upload ----------
 
     [Fact]
