@@ -24,23 +24,30 @@ public sealed class DocumentSummaryConsumer(
         var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += async (_, delivery) =>
         {
+            DocumentSummaryResult? result = null;
+
             try
             {
-                var result = JsonSerializer.Deserialize<DocumentSummaryResult>(delivery.Body.Span);
+                result = JsonSerializer.Deserialize<DocumentSummaryResult>(delivery.Body.Span);
                 if (result is null || result.DocumentId == Guid.Empty || string.IsNullOrWhiteSpace(result.Summary))
                     throw new JsonException("A document ID and a non-empty summary are required.");
 
                 await using var scope = scopes.CreateAsyncScope();
                 var documents = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
                 var updated = await documents.SaveSummaryAsync(result.DocumentId, result.Summary, stoppingToken);
+
                 if (updated == 0)
-                    logger.LogWarning("Ignoring summary for missing document {DocumentId}", result.DocumentId);
+                    logger.LogWarning(
+                        "Ignoring summary for missing document {DocumentId} (delivery {DeliveryTag})",
+                        result.DocumentId, delivery.DeliveryTag);
                 else
                     logger.LogInformation("Saved summary for document {DocumentId}", result.DocumentId);
             }
             catch (JsonException exception)
             {
-                logger.LogWarning(exception, "Discarding invalid summary message");
+                logger.LogWarning(
+                    exception, "Discarding invalid summary for document {DocumentId} (delivery {DeliveryTag})",
+                    result?.DocumentId, delivery.DeliveryTag);
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, stoppingToken);
                 return;
             }
@@ -50,7 +57,9 @@ public sealed class DocumentSummaryConsumer(
             }
             catch (Exception exception)
             {
-                logger.LogError(exception, "Could not save document summary. Retrying: {Retry}", !delivery.Redelivered);
+                logger.LogError(
+                    exception, "Could not save summary for document {DocumentId} (delivery {DeliveryTag}). Retrying: {Retry}",
+                    result?.DocumentId, delivery.DeliveryTag, !delivery.Redelivered);
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: !delivery.Redelivered, stoppingToken);
                 return;
             }
