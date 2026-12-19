@@ -95,6 +95,10 @@ inside Compose is `http://elasticsearch:9200`. From the host, use
 Follow the [Sprint 5 verification guide](docs/sprint-5-verification.md) to
 check PDF upload, OCR, Gemini summarization, and retrieval in the Android app.
 
+The GenAI worker makes up to three attempts for connection failures, timeouts, 
+HTTP 429 responses, and server errors. Other API errors and invalid responses are logged without retrying. 
+If processing fails, the document remains available without a generated summary.
+
 ## Run the mobile app on Windows
 
 The Expo development build in `DMS/mobile` signs in through Keycloak and
