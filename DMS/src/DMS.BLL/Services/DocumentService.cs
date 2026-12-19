@@ -128,16 +128,17 @@ public class DocumentService : IDocumentService
         return ToDto(document);
     }
 
-    public async Task<DocumentDto> SetSummaryAsync(Guid id, string? summary, CancellationToken cancellationToken = default)
+    public async Task<DocumentDto> SetSummaryAsync(
+    Guid id, string? summary, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))
             throw new ValidationException("summary", "A summary is required.");
 
-        var document = await GetExistingDocumentAsync(id, cancellationToken);
-        document.Summary = summary;
-        await _documents.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation("Stored summary for document {DocumentId}", id);
-        return ToDto(document);
+        var updated = await _documents.SaveSummaryAsync(id, summary, cancellationToken);
+        if (updated == 0)
+            throw new NotFoundException("Document", id);
+
+        return await GetByIdAsync(id, cancellationToken);
     }
 
     // download the original file (by id)
