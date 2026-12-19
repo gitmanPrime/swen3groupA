@@ -50,7 +50,12 @@ public class DocumentRepository(DmsDbContext dbContext) : IDocumentRepository
     public void Update(Document document)
     {
         dbContext.Documents.Update(document);
+        dbContext.Entry(document).Property(d => d.Summary).IsModified = false;
     }
+
+    public Task<int> SaveSummaryAsync(Guid id, string summary, CancellationToken cancellationToken)
+        => dbContext.Documents.Where(document => document.Id == id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(document => document.Summary, summary), cancellationToken);
 
     public void Remove(Document document)
     {

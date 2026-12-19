@@ -30,15 +30,17 @@ namespace DMS.OcrWorker
                 ClientProvidedName = "dms-ocr-worker"
             };
 
-            if (string.IsNullOrWhiteSpace(_options.GenAiQueueName) ||
-                string.Equals(_options.GenAiQueueName, _options.QueueName, StringComparison.Ordinal) ||
-                string.Equals(_options.GenAiQueueName, _options.ResultQueueName, StringComparison.Ordinal) ||
-                string.IsNullOrWhiteSpace(_options.ResultQueueName) ||
+            if (string.IsNullOrWhiteSpace(_options.ResultQueueName) ||
                 string.Equals(_options.QueueName, _options.ResultQueueName, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     "RabbitMQ requires a result queue distinct from the OCR request queue.");
             }
+
+            var genAiQueue = _options.GenAiQueueName;
+            var resultExchange = string.IsNullOrWhiteSpace(genAiQueue) ? string.Empty : $"{_options.ResultQueueName}.fanout";
+            if (genAiQueue == _options.QueueName || genAiQueue == _options.ResultQueueName)
+                throw new InvalidOperationException("The GenAI queue must be distinct from the OCR queues.");
 
             IConnection? connection = null;
             IChannel? channel = null;
@@ -74,13 +76,17 @@ namespace DMS.OcrWorker
                             arguments: null,
                             cancellationToken: stoppingToken);
 
-                        await channel.QueueDeclareAsync(
-                            queue: _options.GenAiQueueName,
-                            durable: true,
-                            exclusive: false,
-                            autoDelete: false,
-                            arguments: null,
-                            cancellationToken: stoppingToken);
+                        if (!string.IsNullOrWhiteSpace(genAiQueue))
+                        {
+                            await channel.ExchangeDeclareAsync(resultExchange, ExchangeType.Fanout, durable: true,
+                                cancellationToken: stoppingToken);
+                            await channel.QueueDeclareAsync(genAiQueue, durable: true, exclusive: false, autoDelete: false,
+                                cancellationToken: stoppingToken);
+                            await channel.QueueBindAsync(_options.ResultQueueName, resultExchange, string.Empty,
+                                cancellationToken: stoppingToken);
+                            await channel.QueueBindAsync(genAiQueue, resultExchange, string.Empty,
+                                cancellationToken: stoppingToken);
+                        }
 
                         // Process one message at a time
                         await channel.BasicQosAsync(
@@ -225,22 +231,14 @@ namespace DMS.OcrWorker
                         var result = new OcrResult(ocrRequest.DocumentId, extractedText);
 
                         await channel.BasicPublishAsync(
-                            exchange: string.Empty,
-                            routingKey: _options.ResultQueueName,
+                            exchange: resultExchange,
+                            routingKey: resultExchange.Length == 0 ? _options.ResultQueueName : string.Empty,
                             mandatory: true,
                             basicProperties: new BasicProperties
                             {
                                 ContentType = "application/json",
                                 Persistent = true
                             },
-                            body: JsonSerializer.SerializeToUtf8Bytes(result),
-                            cancellationToken: stoppingToken);
-
-                        await channel.BasicPublishAsync(
-                            exchange: string.Empty,
-                            routingKey: _options.GenAiQueueName,
-                            mandatory: true,
-                            basicProperties: new BasicProperties { ContentType = "application/json", Persistent = true },
                             body: JsonSerializer.SerializeToUtf8Bytes(result),
                             cancellationToken: stoppingToken);
 

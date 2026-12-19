@@ -12,4 +12,4 @@ public record DocumentDto(
     DocumentStatus Status,
     IReadOnlyList<Guid> CollectionIds,
     IReadOnlyList<Guid> TagIds,
-    string? Summary);
+    string? Summary = null);
