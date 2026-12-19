@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -70,73 +71,99 @@ namespace DMS.GenAiWorker
                 client.Timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds);
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-            request.Headers.TryAddWithoutValidation("x-goog-api-key", _options.ApiKey);
-            request.Content = new StringContent(
+            var requestBody = JsonSerializer.Serialize(payload);
+
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await RequestSummaryAsync();
+                }
+                catch (Exception exception) when (
+                    attempt < 3 &&
+                    !cancellationToken.IsCancellationRequested &&
+                    (exception is TimeoutException ||
+                     (exception is HttpRequestException http &&
+                      (http.StatusCode is null or HttpStatusCode.TooManyRequests ||
+                       (int)http.StatusCode.GetValueOrDefault() >= 500))))
+                {
+                    logger.LogWarning(
+                        exception, "Temporary GenAI request failure on attempt {Attempt}. Retrying.", attempt);
+                    await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
+                }
+            }
+
+            async Task<string> RequestSummaryAsync()
+            {
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+                request.Headers.TryAddWithoutValidation("x-goog-api-key", _options.ApiKey);
+                request.Content = new StringContent(
                 JsonSerializer.Serialize(payload),
                 Encoding.UTF8,
                 "application/json");
 
-            HttpResponseMessage response;
-            try
-            {
-                response = await client.SendAsync(request, cancellationToken);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogError(
-                    "Gemini API request timed out after {TimeoutSeconds} seconds for model {Model}.",
-                    client.Timeout.TotalSeconds,
-                    _options.Model);
-                throw new TimeoutException($"Gemini API request timed out after {client.Timeout.TotalSeconds} seconds.");
-            }
-            catch (HttpRequestException ex)
-            {
-                logger.LogError(ex, "Network or HTTP error while calling Gemini API for model {Model}.", _options.Model);
-                throw;
-            }
-
-            using (response)
-            {
-                string responseBody;
+                HttpResponseMessage response;
                 try
                 {
-                    responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                    response = await client.SendAsync(request, cancellationToken);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    logger.LogError("Timed out while reading Gemini API response body for model {Model}.", _options.Model);
-                    throw new TimeoutException("Timed out while reading Gemini API response body.");
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
                     logger.LogError(
-                        "Gemini API request failed with status {StatusCode} ({ReasonPhrase}). Response body length: {BodyLength}.",
-                        (int)response.StatusCode,
-                        response.ReasonPhrase ?? "Unknown",
-                        responseBody.Length);
-
-                    throw new HttpRequestException(
-                        $"Gemini API request failed with status {(int)response.StatusCode} ({response.ReasonPhrase}).",
-                        null,
-                        response.StatusCode);
+                        "Gemini API request timed out after {TimeoutSeconds} seconds for model {Model}.",
+                        client.Timeout.TotalSeconds,
+                        _options.Model);
+                    throw new TimeoutException($"Gemini API request timed out after {client.Timeout.TotalSeconds} seconds.");
                 }
-
-                if (string.IsNullOrWhiteSpace(responseBody))
+                catch (HttpRequestException ex)
                 {
-                    logger.LogError("Gemini API returned an empty response body with status {StatusCode}.", (int)response.StatusCode);
-                    throw new InvalidOperationException("Gemini API returned an empty response body.");
+                    logger.LogError(ex, "Network or HTTP error while calling Gemini API for model {Model}.", _options.Model);
+                    throw;
                 }
 
-                var summary = ExtractSummaryFromResponse(responseBody, logger);
-                if (string.IsNullOrWhiteSpace(summary))
+                using (response)
                 {
-                    logger.LogError("Gemini API response did not contain a valid non-empty summary text.");
-                    throw new InvalidOperationException("Gemini API returned an empty or invalid summary.");
-                }
+                    string responseBody;
+                    try
+                    {
+                        responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        logger.LogError("Timed out while reading Gemini API response body for model {Model}.", _options.Model);
+                        throw new TimeoutException("Timed out while reading Gemini API response body.");
+                    }
 
-                return summary.Trim();
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        logger.LogError(
+                            "Gemini API request failed with status {StatusCode} ({ReasonPhrase}). Response body length: {BodyLength}.",
+                            (int)response.StatusCode,
+                            response.ReasonPhrase ?? "Unknown",
+                            responseBody.Length);
+
+                        throw new HttpRequestException(
+                            $"Gemini API request failed with status {(int)response.StatusCode} ({response.ReasonPhrase}).",
+                            null,
+                            response.StatusCode);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(responseBody))
+                    {
+                        logger.LogError("Gemini API returned an empty response body with status {StatusCode}.", (int)response.StatusCode);
+                        throw new InvalidOperationException("Gemini API returned an empty response body.");
+                    }
+
+                    var summary = ExtractSummaryFromResponse(responseBody, logger);
+                    if (string.IsNullOrWhiteSpace(summary))
+                    {
+                        logger.LogError("Gemini API response did not contain a valid non-empty summary text.");
+                        throw new InvalidOperationException("Gemini API returned an empty or invalid summary.");
+                    }
+
+                    return summary.Trim();
+                }
             }
         }
 

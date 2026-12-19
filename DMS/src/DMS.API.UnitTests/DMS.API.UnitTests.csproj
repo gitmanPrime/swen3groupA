@@ -9,8 +9,8 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
-    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
@@ -22,6 +22,7 @@
     <ProjectReference Include="..\DMS.API\DMS.API.csproj" />
     <ProjectReference Include="..\DMS.BLL\DMS.BLL.csproj" />
     <ProjectReference Include="..\DMS.OcrWorker\DMS.OcrWorker.csproj" />
+    <ProjectReference Include="..\DMS.GenAiWorker\DMS.GenAiWorker.csproj" />
   </ItemGroup>
 
   <ItemGroup>
