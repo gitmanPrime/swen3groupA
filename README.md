@@ -7,15 +7,24 @@ commands from the extracted repository root. No local Node.js or .NET SDK is
 needed for the Docker setup.
 
 ```powershell
-# First run only: create local demo settings; keep an existing .env.
-Copy-Item DMS/.env.example DMS/.env
+if (-not (Test-Path DMS/.env)) { Copy-Item DMS/.env.example DMS/.env }
+```
+
+On Linux/macOS, use `cp DMS/.env.example DMS/.env` if `.env` does not exist.
+Use the example settings for local PostgreSQL, Keycloak, RabbitMQ, MinIO, and
+Elasticsearch. If you have an older `.env`, add any missing settings from
+the example and preserve your existing credentials.
+
+Replace the `GEMINI_API_KEY` placeholder in `DMS/.env` with a Gemini API key
+before testing document summaries. Compose maps it to the GenAI worker. Set
+`GEMINI_MODEL` only if you need to override the Compose default. Keep the
+real key in your local `.env`.
+
+```powershell
 docker compose -f DMS/docker-compose.yml build
 docker compose -f DMS/docker-compose.yml up -d --wait
 ```
 
-On Linux/macOS, use `cp DMS/.env.example DMS/.env` for the first command.
-If you already have a `DMS/.env`, add `MINIO_ROOT_USER` and
-`MINIO_ROOT_PASSWORD` to it. The example values are for local assessment.
 Compose builds MinIO from a pinned upstream release.
 Allow Keycloak extra time on first startup; `--wait` does not check its login
 readiness. Inspect startup with `docker compose -f DMS/docker-compose.yml logs keycloak`.
@@ -80,6 +89,115 @@ Set `ELASTICSEARCH_URL` and `ELASTICSEARCH_INDEX_NAME` in `DMS/.env` to override
 the defaults for both the initializer and the indexing worker. The default URL
 inside Compose is `http://elasticsearch:9200`. From the host, use
 `http://127.0.0.1:9200`.
+
+### Verify Sprint 5 document summaries
+
+Follow the [Sprint 5 verification guide](docs/sprint-5-verification.md) to
+check PDF upload, OCR, Gemini summarization, and retrieval in the Android app.
+
+## Run the mobile app on Windows
+
+The Expo development build in `DMS/mobile` signs in through Keycloak and
+displays documents, details, and stored AI summaries from the running DMS API.
+
+1. Install Node.js 24 LTS, JDK 17, and
+   [Android Studio](https://developer.android.com/studio).
+
+   If you need JDK 17, run `winget install --exact --id Microsoft.OpenJDK.17`.
+   Open a new PowerShell window afterward and check `java -version`. If Java
+   is missing from `PATH`, set `JAVA_HOME` to your JDK 17 installation folder
+   and add its `bin` directory to `PATH`.
+
+   During Android Studio installation, include Android Virtual Device.
+   On first launch, choose Standard setup, accept the licenses, and wait
+   for the SDK downloads to finish.
+
+   From the welcome screen, open More Actions > SDK Manager.
+   Install the following components:
+
+   - SDK Platforms: Android SDK Platform 37.
+   - SDK Tools: Android SDK Build-Tools 37.0.0, Android SDK Platform-Tools,
+     and Android Emulator.
+
+   Click Apply and accept any additional licenses. Note the Android SDK
+   Location shown in SDK Manager; use this path in step 2.
+
+   Open More Actions > Virtual Device Manager, create a Pixel virtual
+   device, download its recommended system image, and start it.
+   Wait until the Android home screen appears.
+
+   See the [Expo Windows setup guide](https://docs.expo.dev/workflow/android-studio-emulator/).
+
+2. In PowerShell, use the SDK location shown by Android Studio if it differs
+   from the default below. Wait until adb lists the emulator as device.
+
+   ~~~powershell
+   $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+   $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+   java -version
+   adb devices
+   ~~~
+
+   These settings apply to the current PowerShell window. Run the remaining
+   commands in that window, or repeat this step in a new one.
+
+3. Configure and start the Docker Compose stack as described above.
+   On an existing Keycloak installation, open realm `dms` → **Clients** →
+   **dms-frontend** → **Settings** and add `dms-mobile://oauth` under **Valid
+   redirect URIs**. A fresh realm gets the redirect from the import file.
+
+4. Forward the API and Keycloak ports from the emulator to the Windows host.
+   Repeat these two commands after restarting the emulator:
+
+   ~~~powershell
+   adb reverse tcp:8081 tcp:8081
+   adb reverse tcp:8082 tcp:8082
+   ~~~
+
+5. From the repository root, install dependencies from the lockfile, check
+   TypeScript, and build and launch the app on the emulator.
+
+   ~~~powershell
+   Set-Location DMS/mobile
+   npm.cmd ci
+   npx.cmd tsc --noEmit
+   npx.cmd expo run:android --device --port 8085
+   ~~~
+
+   Select the running emulator if prompted. In the app, tap **Sign in** and
+   log in with `student` / `student`. If Chrome asks you to sign in on first
+   launch, skip account setup to continue to Keycloak. Upload a PDF in the web
+   app, then tap **Refresh** in the mobile app and open it. Tap **Refresh details**
+   after processing to display its generated summary. Documents without a
+   stored summary show **No summary available yet**.
+
+For TypeScript-only changes after the first install, run
+`npx.cmd expo start --dev-client --port 8085` from DMS/mobile and press A
+to open the installed app. Rebuild with expo run:android after changing native
+dependencies or native app settings. Port 8085 keeps Metro separate from the
+DMS API on 8081.
+
+### Windows native build path errors
+
+If Ninja reports `Filename longer than 260 characters`, check whether Windows
+long paths are enabled:
+
+~~~powershell
+Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled
+~~~
+
+If it returns `1`, continue. Otherwise, follow the
+[Expo Windows long-path guide](https://docs.expo.dev/troubleshooting/windows-long-paths/)
+to enable it. Install **CMake 3.31.6** under **SDK Manager → SDK Tools → Show
+Package Details**. Add this to `%USERPROFILE%\.gradle\gradle.properties`:
+
+~~~properties
+android.cmakeVersion=3.31.6
+~~~
+
+After a failed build with the old CMake, remove or rename the generated
+`DMS/mobile/android/app/.cxx` and `DMS/mobile/android/app/build` folders before
+running the build again. Look for `Overriding CMake version: 3.31.6` in the output.
 
 ## Contributors
  - **at-fhtw** - Abdulah Tepsurkaev (if24b293)
@@ -207,6 +325,8 @@ REST API integration, Keycloak authentication, and container deployment are impl
   The OCR message includes that same key so a worker can read the object
   from `http://minio:9000` with MinIO credentials. Existing uploads remain
   available through the API from the `dms_data` volume.
+- Sprint 5: Gemini generates summaries from OCR results. The API stores
+  summaries in PostgreSQL and exposes them to the Expo Android app.
 - Frontend installation, development, build, and testing instructions
   are available in [DMS/frontend/README.md](DMS/frontend/README.md).
 
@@ -214,8 +334,9 @@ REST API integration, Keycloak authentication, and container deployment are impl
 
 At sprint submission time, create an annotated `sprint-N` tag on the approved
 commit from `main` and push the tag. The Sprint release workflow runs frontend
-and backend builds and tests, plus a Docker Compose startup check. When those
-checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the tag.
+and backend builds and tests, Android TypeScript and bundle checks, and Docker
+Compose startup checks. When those checks pass, it publishes `dms-sprint-N.zip`
+with the GitHub release for the tag.
 
 | Tag | Sprint | Description |
 |-----|--------|-------------|
@@ -223,6 +344,11 @@ checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the ta
 | sprint-2 | Sprint 2 | Angular frontend, Docker Compose deployment, and Keycloak login |
 | sprint-3 | Sprint 3 | API security, error handling, RabbitMQ OCR queue, and OCR worker |
 | sprint-4 | Sprint 4 | MinIO document storage, PDF OCR, Elasticsearch indexing, and document content search |
+| sprint-5 | Sprint 5 | Gemini document summaries, persistent summary retrieval, and the Android app |
+
+For Sprint 5, download `dms-sprint-5.zip` from the `sprint-5` release and
+upload that archive to Moodle. It contains the tracked project source and
+`DMS/.env.example`; create `DMS/.env` locally after extracting it.
 
 ### Technology versions (introduced in Sprint 1)
 - .NET 10 SDK 10.0.401, target framework net10.0.
@@ -243,10 +369,6 @@ checks pass, it publishes `dms-sprint-N.zip` under the GitHub release for the ta
 - Use Vitest for Angular component tests.
 - Frontend CI runs dependency installation, production build,
   and tests through GitHub Actions.
-
-## Planned Technologies
-These technologies are planned but are not yet integrated:
-- A GenAI API for generating summaries.
 
 ## Local authentication server
 
@@ -333,9 +455,3 @@ We track our work on the [Kanban board](https://github.com/users/gitmanPrime/pro
 - **Test Architecture Refactoring:** Moving from a single monolithic test project to layer-specific test projects (`DMS.BLL.UnitTests`, `DMS.API.UnitTests`) significantly improved project modularity and aligned the testing structure with our Onion Architecture layers.
 - **Benefits of Onion Architecture:** Strictly adhering to the Dependency Inversion Principle ensures that business logic remains completely independent of frameworks and infrastructure. This not only facilitates unit testing via mocks but also makes future changes (such as replacing local file storage with MinIO) risk-free.
 - **Namespace and Dependency Management during Refactorings:** Splitting test projects highlighted the importance of precise project references to avoid naming conflicts (such as duplicate options classes) and compiler errors.
-
-### Document summaries
-
-The OCR worker sends each result to separate indexing (`ocr.results`) and GenAI (`ocr.genai`) queues. The GenAI worker publishes its result to `genai.summaries`; the API stores it on the matching document and acknowledges the message after saving. Database failures are retried, while invalid messages and summaries for deleted documents are discarded. A retry can deliver an OCR result more than once.
-
-`GET /api/documents/{id}` returns the nullable `summary` field. An authenticated client can also replace it with `PUT /api/documents/{id}/summary` and a JSON body such as `{"summary":"A short summary."}`. The database migration adds the nullable field to existing documents automatically when the API starts.

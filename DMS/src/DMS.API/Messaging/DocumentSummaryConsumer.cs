@@ -1,0 +1,64 @@
+using System.Text.Json;
+using DMS.BLL.Interfaces.Repositories;
+using Microsoft.Extensions.Options;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using static DMS.BLL.Dtos.DocumentSummaryResultDto;
+
+namespace DMS.API.Messaging;
+
+public sealed class DocumentSummaryConsumer(
+    RabbitMqConnection connection,
+    IOptions<RabbitMqOptions> options,
+    IServiceScopeFactory scopes,
+    ILogger<DocumentSummaryConsumer> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var queue = options.Value.SummaryQueueName;
+        await using var channel = await connection.Connection.CreateChannelAsync(cancellationToken: stoppingToken);
+        await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false,
+            cancellationToken: stoppingToken);
+        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: stoppingToken);
+
+        var consumer = new AsyncEventingBasicConsumer(channel);
+        consumer.ReceivedAsync += async (_, delivery) =>
+        {
+            try
+            {
+                var result = JsonSerializer.Deserialize<DocumentSummaryResult>(delivery.Body.Span);
+                if (result is null || result.DocumentId == Guid.Empty || string.IsNullOrWhiteSpace(result.Summary))
+                    throw new JsonException("A document ID and a non-empty summary are required.");
+
+                await using var scope = scopes.CreateAsyncScope();
+                var documents = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+                var updated = await documents.SaveSummaryAsync(result.DocumentId, result.Summary, stoppingToken);
+                if (updated == 0)
+                    logger.LogWarning("Ignoring summary for missing document {DocumentId}", result.DocumentId);
+                else
+                    logger.LogInformation("Saved summary for document {DocumentId}", result.DocumentId);
+            }
+            catch (JsonException exception)
+            {
+                logger.LogWarning(exception, "Discarding invalid summary message");
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, stoppingToken);
+                return;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Could not save document summary. Retrying: {Retry}", !delivery.Redelivered);
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: !delivery.Redelivered, stoppingToken);
+                return;
+            }
+
+            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, stoppingToken);
+        };
+
+        await channel.BasicConsumeAsync(queue, autoAck: false, consumer, stoppingToken);
+        await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+    }
+}

@@ -4,11 +4,15 @@ Prerequisite: Docker Desktop running with Linux containers.
 From the extracted repository root, copy the example settings if there is no
 DMS/.env yet (do not overwrite an existing configuration):
 
-Copy-Item DMS/.env.example DMS/.env
- docker compose -f DMS/docker-compose.yml build
- docker compose -f DMS/docker-compose.yml up -d --wait
+if (-not (Test-Path DMS/.env)) { Copy-Item DMS/.env.example DMS/.env }
 
 On Linux/macOS use: cp DMS/.env.example DMS/.env
+Replace the GEMINI_API_KEY placeholder in DMS/.env before testing summaries.
+Keep the real key in your local .env file.
+
+docker compose -f DMS/docker-compose.yml build
+docker compose -f DMS/docker-compose.yml up -d --wait
+
 Wait for Keycloak startup: docker compose -f DMS/docker-compose.yml logs keycloak
 
 Frontend: http://localhost/ (Log in with student / student)
@@ -20,6 +24,8 @@ open details. Requests pass through nginx to the backend. Database migrations
 run automatically. Document, tag, and collection endpoints require a valid Keycloak access token.
 
 For the upload and OCR search check, see "Verify Sprint 4 OCR search" in README.md.
+For the Android app, see "Run the mobile app on Windows" in README.md.
+For the PDF-to-summary smoke test, see docs/sprint-5-verification.md.
 
 Stop without deleting stored data:
 docker compose -f DMS/docker-compose.yml stop

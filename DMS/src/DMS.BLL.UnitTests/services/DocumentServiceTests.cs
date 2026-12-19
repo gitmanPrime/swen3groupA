@@ -54,18 +54,25 @@ public class DocumentServiceTests
     }
 
     [Fact]
-    public async Task SetSummary_ExistingDocument_SavesAndReturnsSummaryWithoutChangingMetadata()
+    public async Task SetSummary_ExistingDocument_SavesAndReturnsSummary()
     {
+        const string summary = "A generated summary.";
         var document = NewDocument();
-        _documents.Setup(d => d.GetByIdAsync(document.Id, It.IsAny<CancellationToken>())).ReturnsAsync(document);
+        typeof(Document).GetProperty(nameof(Document.Summary))!.SetValue(document, summary);
 
-        var result = await CreateSut().SetSummaryAsync(document.Id, "A generated summary.");
+        _documents.Setup(d => d.SaveSummaryAsync(document.Id, summary, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(1);
+        _documents.Setup(d => d.GetByIdAsync(document.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(document);
 
-        Assert.Equal("A generated summary.", document.Summary);
-        Assert.Equal("A generated summary.", result.Summary);
+        var result = await CreateSut().SetSummaryAsync(document.Id, summary);
+
+        Assert.Equal(summary, result.Summary);
         Assert.Equal("A report", result.Description);
         Assert.Equal("report.pdf", result.FileName);
-        _documents.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _documents.Verify(
+            d => d.SaveSummaryAsync(document.Id, summary, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Theory]
@@ -73,25 +80,32 @@ public class DocumentServiceTests
     [InlineData("  ")]
     public async Task SetSummary_EmptySummary_DoesNotSave(string? summary)
     {
-        await Assert.ThrowsAsync<ValidationException>(() => CreateSut().SetSummaryAsync(Guid.NewGuid(), summary));
-        _documents.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        await Assert.ThrowsAsync<ValidationException>(
+            () => CreateSut().SetSummaryAsync(Guid.NewGuid(), summary));
+
+        _documents.Verify(
+            d => d.SaveSummaryAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]
-    public async Task SetSummary_MissingDocument_DoesNotSave()
+    public async Task SetSummary_MissingDocument_ThrowsNotFound()
     {
-        await Assert.ThrowsAsync<NotFoundException>(() => CreateSut().SetSummaryAsync(Guid.NewGuid(), "Summary"));
-        _documents.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        var id = Guid.NewGuid();
+        _documents.Setup(d => d.SaveSummaryAsync(id, "Summary", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => CreateSut().SetSummaryAsync(id, "Summary"));
     }
 
     [Fact]
     public async Task SetSummary_SaveFails_PropagatesFailure()
     {
-        var document = NewDocument();
-        _documents.Setup(d => d.GetByIdAsync(document.Id, It.IsAny<CancellationToken>())).ReturnsAsync(document);
-        _documents.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Database error"));
+        var id = Guid.NewGuid();
+        _documents.Setup(d => d.SaveSummaryAsync(id, "Summary", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Database error"));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateSut().SetSummaryAsync(document.Id, "Summary"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateSut().SetSummaryAsync(id, "Summary"));
     }
 
     // ---------- Upload ----------
