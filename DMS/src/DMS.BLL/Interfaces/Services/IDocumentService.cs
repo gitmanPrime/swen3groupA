@@ -14,6 +14,7 @@ public interface IDocumentService
     Task<IReadOnlyList<DocumentDto>> SearchAsync(string? query, CancellationToken cancellationToken);
     // get document metadata (by id)
     Task<DocumentDto> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<DocumentDto> SetSummaryAsync(Guid id, string? summary, CancellationToken cancellationToken = default);
     // download the original file (by id)
     Task<FileDownload> DownloadAsync(Guid id, CancellationToken cancellationToken = default);
     // update document data (by id)
