@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using DMS.IntegrationTests.Keycloak;
 
 namespace DMS.IntegrationTests;
 
@@ -17,6 +18,60 @@ public class DocumentWorkflowTests
     };
 
     private const string ElasticsearchIndex = "dms-documents";
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task UploadDocument_ShouldBecomeSearchableAndRetrievable()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var cancellationToken = cts.Token;
+
+        using var client = new HttpClient
+        {
+            BaseAddress = new Uri(ApiBaseUrl),
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+
+        var accessToken = await KeycloakTokenProvider
+            .GetAccessTokenAsync(cancellationToken);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", accessToken);
+
+        var filePath = Path.Combine(
+            AppContext.BaseDirectory, "TestData", "sample.pdf");
+
+        var fileContent = await File.ReadAllBytesAsync(
+            filePath, cancellationToken);
+
+        var fileName = $"integration-test-{Guid.NewGuid():N}.pdf";
+        const string description = "Automated document workflow integration test";
+
+        // Act
+        var documentId = await UploadDocumentAsync(
+            client, fileContent, fileName, description, cancellationToken);
+
+        try
+        {
+            // Assert
+            await WaitForDocumentToBeSearchableAsync(
+                client, documentId, cancellationToken);
+
+            await VerifyDocumentAsync(
+                client,
+                documentId,
+                fileName,
+                description,
+                fileContent,
+                cancellationToken);
+        }
+        finally
+        {
+            // Cleanup
+            await CleanupDocumentAsync(client, documentId);
+        }
+    }
 
     private static async Task<Guid> UploadDocumentAsync(
         HttpClient client,

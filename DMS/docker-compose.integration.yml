@@ -1,0 +1,4 @@
+services:
+  ocr-worker:
+    environment:
+      RabbitMQ__GenAiQueueName: ""
