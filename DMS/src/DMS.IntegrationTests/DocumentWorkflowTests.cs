@@ -48,19 +48,21 @@ public class DocumentWorkflowTests
         var fileName = $"integration-test-{Guid.NewGuid():N}.pdf";
         const string description = "Automated document workflow integration test";
 
-        // Act
-        var documentId = await UploadDocumentAsync(
-            client, fileContent, fileName, description, cancellationToken);
+        Guid? documentId = null;
 
         try
         {
+            // Act
+            documentId = await UploadDocumentAsync(
+                client, fileContent, fileName, description, cancellationToken);
+
             // Assert
             await WaitForDocumentToBeSearchableAsync(
-                client, documentId, cancellationToken);
+                client, documentId.Value, cancellationToken);
 
             await VerifyDocumentAsync(
                 client,
-                documentId,
+                documentId.Value,
                 fileName,
                 description,
                 fileContent,
@@ -69,7 +71,13 @@ public class DocumentWorkflowTests
         finally
         {
             // Cleanup
-            await CleanupDocumentAsync(client, documentId);
+            documentId ??= await FindUploadedDocumentIdAsync(
+                client, fileName, description);
+
+            if (documentId.HasValue)
+            {
+                await CleanupDocumentAsync(client, documentId.Value);
+            }
         }
     }
 
@@ -181,6 +189,24 @@ public class DocumentWorkflowTests
             .ReadAsByteArrayAsync(cancellationToken);
 
         Assert.Equal(expectedContent, downloadedContent);
+    }
+
+    private static async Task<Guid?> FindUploadedDocumentIdAsync(
+        HttpClient client,
+        string fileName,
+        string description)
+    {
+        using var cts = new CancellationTokenSource(
+            TimeSpan.FromSeconds(15));
+
+        var documents = await client.GetFromJsonAsync<DocumentResponse[]>(
+            "/api/documents", cts.Token);
+
+        return documents?
+            .SingleOrDefault(document =>
+                document.FileName == fileName &&
+                document.Description == description)
+            ?.Id;
     }
 
     private static async Task CleanupDocumentAsync(
