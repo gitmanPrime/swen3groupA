@@ -9,10 +9,12 @@ export interface Document {
   fileSize: number;
   uploadedAt: string;
   description: string | null;
+  summary?: string | null;
   status: string;
   collectionIds: string[];
   tagIds: string[];
 }
+
 
 @Injectable({ providedIn: 'root' })
 export class DocumentsApi {

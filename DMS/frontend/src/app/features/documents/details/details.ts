@@ -20,7 +20,7 @@ export class Details implements OnInit {
   readonly document = signal<Document | null>(null);
   readonly allCollections = signal<CollectionDto[]>([]);
   readonly selectedCollectionId = signal<string>('');
-  
+
   readonly loading = signal(true);
   readonly error = signal('');
   readonly busy = signal(false);
@@ -31,7 +31,7 @@ export class Details implements OnInit {
 
   ngOnInit() {
     const documentId = this.route.snapshot.paramMap.get('id')!;
-    
+
     this.api.getById(documentId).subscribe({
       next: (document) => {
         this.document.set(document);
@@ -46,10 +46,21 @@ export class Details implements OnInit {
     this.loadCollections();
   }
 
+  hasSummary(document: Document | null | undefined): boolean {
+    return Boolean(document?.summary && document.summary.trim().length > 0);
+  }
+
+  private mergeUpdatedDocument(previous: Document, updated: Document): Document {
+    return {
+      ...updated,
+      summary: updated.summary ?? previous.summary ?? null,
+    };
+  }
+
   loadCollections() {
     this.collectionService.list().subscribe({
       next: (cols) => this.allCollections.set(cols),
-      error: () => console.error('Could not load collections')
+      error: () => console.error('Could not load collections'),
     });
   }
 
@@ -62,12 +73,12 @@ export class Details implements OnInit {
     this.actionError.set('');
     this.success.set('');
 
-    const currentCollectionIds = (doc as any).collectionIds || [];
+    const currentCollectionIds = doc.collectionIds || [];
     const updatedCollectionIds = Array.from(new Set([...currentCollectionIds, colId]));
 
     this.api.updateCollections(doc.id, updatedCollectionIds).subscribe({
       next: (updated) => {
-        this.document.set(updated);
+        this.document.set(this.mergeUpdatedDocument(doc, updated));
         this.busy.set(false);
         this.selectedCollectionId.set('');
         this.success.set('Document added to collection successfully.');
@@ -87,12 +98,12 @@ export class Details implements OnInit {
     this.actionError.set('');
     this.success.set('');
 
-    const currentCollectionIds = (doc as any).collectionIds || [];
+    const currentCollectionIds = doc.collectionIds || [];
     const updatedCollectionIds = currentCollectionIds.filter((id: string) => id !== collectionId);
 
     this.api.updateCollections(doc.id, updatedCollectionIds).subscribe({
       next: (updated) => {
-        this.document.set(updated);
+        this.document.set(this.mergeUpdatedDocument(doc, updated));
         this.busy.set(false);
         this.success.set('Document removed from collection.');
       },
@@ -105,14 +116,16 @@ export class Details implements OnInit {
 
   saveDescription(event: Event, description: string) {
     event.preventDefault();
-    const document = this.document();
-    if (!document || this.busy()) return;
+    const currentDoc = this.document();
+    if (!currentDoc || this.busy()) return;
+
     this.busy.set(true);
     this.actionError.set('');
     this.success.set('');
-    this.api.updateDescription(document.id, description).subscribe({
+
+    this.api.updateDescription(currentDoc.id, description).subscribe({
       next: (updated) => {
-        this.document.set(updated);
+        this.document.set(this.mergeUpdatedDocument(currentDoc, updated));
         this.success.set('Description saved.');
         this.busy.set(false);
       },
@@ -124,10 +137,11 @@ export class Details implements OnInit {
   }
 
   deleteDocument() {
-    const document = this.document();
-    if (!document || this.busy() || !this.confirmingDelete()) return;
+    const doc = this.document();
+    if (!doc || this.busy() || !this.confirmingDelete()) return;
+
     this.busy.set(true);
-    this.api.delete(document.id).subscribe({
+    this.api.delete(doc.id).subscribe({
       next: () => { void this.router.navigate(['/documents']); },
       error: () => {
         this.actionError.set('Could not delete the document.');
@@ -143,6 +157,7 @@ export class Details implements OnInit {
     const value = bytes / Math.pow(1024, exponent);
     return `${exponent === 0 ? value : value.toFixed(1)} ${units[exponent]}`;
   }
+
   downloadDocument() {
     const doc = this.document();
     if (!doc || this.downloading()) return;
@@ -171,7 +186,7 @@ export class Details implements OnInit {
       error: () => {
         this.actionError.set('Could not download the document. Please try again.');
         this.downloading.set(false);
-      }
+      },
     });
   }
 }
