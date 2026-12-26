@@ -10,6 +10,13 @@ public class DocumentWorkflowTests
     private const string SearchTerm = "sunflower";
     private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan PollingInterval = TimeSpan.FromSeconds(2);
+    private static readonly HttpClient ElasticsearchClient = new()
+    {
+        BaseAddress = new Uri("http://127.0.0.1:9200/"),
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
+    private const string ElasticsearchIndex = "dms-documents";
 
     private static async Task<Guid> UploadDocumentAsync(
         HttpClient client,
@@ -80,6 +87,79 @@ public class DocumentWorkflowTests
                 $"'{SearchTerm}' within {SearchTimeout.TotalSeconds} seconds.",
                 ex);
         }
+    }
+
+    private static async Task VerifyDocumentAsync(
+        HttpClient client,
+        Guid documentId,
+        string expectedFileName,
+        string expectedDescription,
+        byte[] expectedContent,
+        CancellationToken cancellationToken)
+    {
+        // Verify persisted document metadata
+        using var metadataResponse = await client.GetAsync(
+            $"/api/documents/{documentId}", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, metadataResponse.StatusCode);
+
+        var document = await metadataResponse.Content
+            .ReadFromJsonAsync<DocumentResponse>(
+                cancellationToken: cancellationToken);
+
+        Assert.NotNull(document);
+        Assert.Equal(documentId, document.Id);
+        Assert.Equal(expectedFileName, document.FileName);
+        Assert.Equal(expectedDescription, document.Description);
+        Assert.Equal("application/pdf", document.ContentType);
+        Assert.Equal(expectedContent.LongLength, document.FileSize);
+
+        // Verify original document content
+        using var downloadResponse = await client.GetAsync(
+            $"/api/documents/{documentId}/download", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+        Assert.Equal("application/pdf",
+            downloadResponse.Content.Headers.ContentType?.MediaType);
+
+        var downloadedContent = await downloadResponse.Content
+            .ReadAsByteArrayAsync(cancellationToken);
+
+        Assert.Equal(expectedContent, downloadedContent);
+    }
+
+    private static async Task CleanupDocumentAsync(
+        HttpClient client,
+        Guid documentId)
+    {
+        using var cleanupCts =
+            new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var cancellationToken = cleanupCts.Token;
+
+        async Task DeleteDocumentAsync()
+        {
+            using var response = await client.DeleteAsync(
+                $"/api/documents/{documentId}", cancellationToken);
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        async Task DeleteSearchIndexEntryAsync()
+        {
+            using var response = await ElasticsearchClient.DeleteAsync(
+                $"{ElasticsearchIndex}/_doc/{documentId:D}?refresh=wait_for",
+                cancellationToken);
+
+            if (response.StatusCode != HttpStatusCode.NotFound)
+            {
+                response.EnsureSuccessStatusCode();
+            }
+        }
+
+        await Task.WhenAll(
+            DeleteDocumentAsync(),
+            DeleteSearchIndexEntryAsync());
     }
 
     private sealed record DocumentResponse(
