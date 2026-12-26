@@ -367,12 +367,178 @@ upload that archive to Moodle. It contains the tracked project source and
 - Use xUnit to test business rules and application services.
 - Use repository mocks or test doubles so unit tests do not require PostgreSQL.
 - Verify database persistence separately against PostgreSQL.
-- Add a full user-story integration test in Sprint 6.
+- Verify the complete document workflow through an automated
+  [end-to-end integration test](#end-to-end-integration-test).
 - Achieve greater than 70% code coverage for code reviews.
 - Record test commands, results, and coverage scope as tests are implemented.
 - Use Vitest for Angular component tests.
 - Frontend CI runs dependency installation, production build,
   and tests through GitHub Actions.
+
+## End-to-end integration test
+
+The `DMS.IntegrationTests` project verifies the complete document workflow
+against the running Docker Compose environment using xUnit and the REST API.
+
+The test performs the following steps:
+
+1. Authenticate with Keycloak using the OAuth 2.0 Client Credentials flow.
+2. Upload a sample PDF through the REST API.
+3. Wait for asynchronous OCR processing and Elasticsearch indexing.
+4. Search for the known term `sunflower` and verify the uploaded document ID.
+5. Retrieve and verify the persisted document metadata.
+6. Download the original PDF and compare its contents byte by byte.
+7. Clean up the uploaded document and its Elasticsearch entry.
+
+### Prerequisites
+
+- Docker Desktop with Linux containers and Docker Compose.
+- .NET 10 SDK.
+- PowerShell for the commands below.
+- Available service ports as listed under [Run the project locally](#run-the-project-locally).
+
+Run all commands from the repository root using the default local service
+addresses and Elasticsearch index name (`dms-documents`).
+
+### 1. Start the integration test environment
+
+Create the local environment file if it does not already exist.
+
+```powershell
+if (-not (Test-Path DMS/.env)) { Copy-Item DMS/.env.example DMS/.env }
+```
+
+Start the required services with the integration test override.
+
+```powershell
+docker compose -f DMS/docker-compose.yml -f DMS/docker-compose.integration.yml up -d --build --wait --wait-timeout 180 keycloak dms-api ocr-worker indexing-worker
+```
+
+Docker Compose starts the required dependencies automatically, including
+PostgreSQL, RabbitMQ, MinIO and Elasticsearch.
+
+The [integration test override](DMS/docker-compose.integration.yml)
+disables forwarding OCR results to the GenAI queue while preserving
+Elasticsearch indexing. The frontend and GenAI worker are not required.
+The Gemini API key placeholder in `.env.example` can remain unchanged.
+
+Allow additional time for Keycloak to finish initializing on first startup.
+
+### 2. Configure the Keycloak test client
+
+Perform this setup once per Keycloak realm.
+
+1. Open the [Keycloak Admin Console](http://localhost:8082/admin/).
+2. Sign in with `admin` / `admin` when using the example configuration.
+3. Select the `dms` realm.
+4. Navigate to **Clients → Import client**.
+5. Import [dms-integration-tests.json](DMS/src/DMS.IntegrationTests/Keycloak/dms-integration-tests.json).
+6. Save the client configuration.
+7. Open the `dms-integration-tests` client and select **Credentials**.
+8. Copy the generated client secret.
+
+If the client already exists, reuse its existing secret.
+
+The dedicated client uses a service account and includes the `dms-api`
+audience required by the REST API.
+
+### 3. Set the client secret
+
+Run the following commands in PowerShell and enter the client secret
+when prompted.
+
+```powershell
+$secret = Read-Host "Keycloak client secret" -AsSecureString
+$env:DMS_TEST_CLIENT_SECRET = [System.Net.NetworkCredential]::new("", $secret).Password
+```
+
+The environment variable is available to processes started from the current
+PowerShell session. Repeat this step when opening a new terminal.
+
+Never commit the client secret or generated access tokens.
+
+### 4. Execute the integration test
+
+Run the following command in the same PowerShell session.
+
+```powershell
+dotnet test DMS/src/DMS.IntegrationTests/DMS.IntegrationTests.csproj --filter "Category=Integration" --logger "console;verbosity=normal"
+```
+
+The test uses the included [sample PDF](DMS/src/DMS.IntegrationTests/TestData/sample.pdf),
+which contains the sentence `The sunflower is yellow.`
+
+The search term is absent from the uploaded filename and description,
+ensuring that the search verifies OCR-extracted text.
+
+### 5. Expected results
+
+The following test should pass:
+
+```text
+UploadDocument_ShouldBecomeSearchableAndRetrievable
+```
+
+Expected test summary:
+
+```text
+Total tests: 1
+Passed: 1
+Failed: 0
+Skipped: 0
+```
+
+The test polls the search endpoint every two seconds for up to 90 seconds.
+If the document does not become searchable within that period, the test
+fails with a timeout message containing the document ID and search term.
+
+Each execution uses a unique filename. After a successful upload, a
+`finally` block attempts to remove the document from PostgreSQL, MinIO
+and Elasticsearch, including when a subsequent assertion fails.
+
+The test can be executed repeatedly without manual cleanup under normal
+operating conditions.
+
+### Troubleshooting
+
+| Problem | Suggested action |
+|---|---|
+| Missing client secret | Set `DMS_TEST_CLIENT_SECRET` in the current terminal. |
+| Authentication fails | Verify the Keycloak client secret, service account and API audience. |
+| Search endpoint returns HTTP 404 | Rebuild the API using the startup command above. |
+| Search timeout | Check the OCR worker, indexing worker and Elasticsearch logs. |
+| Connection refused | Verify that the required Docker containers are running. |
+
+Inspect the relevant service logs with:
+
+```powershell
+docker compose -f DMS/docker-compose.yml -f DMS/docker-compose.integration.yml logs --tail=100 dms-api ocr-worker indexing-worker elasticsearch
+```
+
+### Restore normal application behaviour
+
+After testing, recreate the OCR worker without the integration test
+override to restore forwarding of OCR results to the GenAI queue.
+
+```powershell
+docker compose -f DMS/docker-compose.yml up -d --force-recreate --no-deps ocr-worker
+```
+
+Follow the normal application startup instructions to start the remaining
+services if required.
+
+### Continuous integration
+
+The integration test is marked with the xUnit trait `Category=Integration`.
+The backend CI job builds the complete solution and excludes integration
+tests from the unit test execution because they require external services
+and a configured Keycloak client.
+
+Run the unit tests independently with:
+
+```powershell
+dotnet test DMS/DMS.sln --configuration Release --filter "Category!=Integration"
+```
 
 ## Local authentication server
 
