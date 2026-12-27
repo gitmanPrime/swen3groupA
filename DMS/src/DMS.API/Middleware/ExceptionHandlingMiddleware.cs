@@ -46,6 +46,20 @@ public class ExceptionHandlingMiddleware
                 context.Request.Method, context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status503ServiceUnavailable, "Document Storage Unavailable", ex.Message);
         }
+        catch (SearchServiceException ex)
+        {
+            _logger.LogError(
+                ex,
+                "Document search failed while processing {Method} {Path}",
+                context.Request.Method,
+                context.Request.Path);
+
+            await WriteProblemAsync(
+                context,
+                StatusCodes.Status503ServiceUnavailable,
+                "Search Service Unavailable",
+                "Document search is temporarily unavailable.");
+        }
         catch (BadHttpRequestException ex)
         {
             await WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Bad Request", ex.Message);

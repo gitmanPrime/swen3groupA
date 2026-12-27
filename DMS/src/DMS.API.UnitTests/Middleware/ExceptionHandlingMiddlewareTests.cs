@@ -15,7 +15,10 @@ public class ExceptionHandlingMiddlewareTests
         [new ValidationException("fileName", "Required."), 400, "Validation Failed"],
         [new MessagingException("RabbitMQ is unavailable."), 503, "Messaging Service Error"],
         [new FileStorageException("Could not store the document.", new IOException()), 503, "Document Storage Unavailable"],
-        [new BadHttpRequestException("Malformed request."), 400, "Bad Request"]
+        [new BadHttpRequestException("Malformed request."), 400, "Bad Request"],
+        [new SearchServiceException(
+            "Search failed.", new HttpRequestException()),
+            503, "Search Service Unavailable"],
     ];
 
     [Theory]
