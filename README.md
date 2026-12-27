@@ -437,10 +437,66 @@ Perform this setup once per Keycloak realm.
 7. Open the `dms-integration-tests` client and select **Credentials**.
 8. Copy the generated client secret.
 
-If the client already exists, reuse its existing secret.
+If the client already exists, verify that its configuration matches
+the settings below before reusing its existing secret.
 
-The dedicated client uses a service account and includes the `dms-api`
-audience required by the REST API.
+#### Required client configuration
+
+| Setting | Value |
+|---|---|
+| Realm | `dms` |
+| Client ID | `dms-integration-tests` |
+| Client type | OpenID Connect |
+| Client authentication | On (confidential client) |
+| Client authenticator | Client ID and Secret |
+| Service account roles | On |
+| Standard flow | Off |
+| Implicit flow | Off |
+| Direct access grants | Off |
+| Full scope allowed | Off |
+| Required realm roles | None |
+| Required client roles | None |
+| Additional requested scopes | None |
+
+#### Required audience mapper
+
+The REST API validates the access token audience against `dms-api`.
+A client created manually without the audience mapper can successfully
+obtain an access token but receive `401 Unauthorized` from the API.
+
+The provided client JSON already includes this mapper.
+
+For manually created clients, navigate to:
+
+**Clients → dms-integration-tests → Client scopes →
+dms-integration-tests-dedicated → Mappers**
+
+Add an Audience mapper with the following settings.
+
+| Setting | Value |
+|---|---|
+| Mapper type | Audience |
+| Name | `dms-api-audience` |
+| Included Client Audience | Leave empty |
+| Included Custom Audience | `dms-api` |
+| Add to access token | On |
+| Add to ID token | Off |
+
+Save the mapper and rerun the integration test to obtain a new token.
+
+#### Client provisioning
+
+The integration test is intended to be reproducible on any developer's
+local Docker environment.
+
+The test client is provided as a separate, importable Keycloak client
+configuration. It is not automatically provisioned by the default
+realm import or Docker Compose.
+
+A one-time client import is required per Keycloak realm.
+Each environment uses its own locally generated client secret.
+
+Automatic provisioning is outside the scope of this PR.
 
 ### 3. Set the client secret
 
