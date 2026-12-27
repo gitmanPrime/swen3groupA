@@ -40,6 +40,10 @@ public sealed class OcrQueuePublisher(IConnection connection, IOptions<RabbitMqO
 
             logger.LogInformation("Published OCR request for document {DocumentId} to queue {QueueName}", request.DocumentId, options.Value.QueueName);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             logger.LogError(exception, "Failed to publish OCR request for document {DocumentId} to queue {QueueName}", request.DocumentId, options.Value.QueueName);

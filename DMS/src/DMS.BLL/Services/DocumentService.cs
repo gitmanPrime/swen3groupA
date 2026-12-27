@@ -75,6 +75,10 @@ public class DocumentService : IDocumentService
         {
             throw;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to publish OCR request for document {DocumentId}", document.Id);

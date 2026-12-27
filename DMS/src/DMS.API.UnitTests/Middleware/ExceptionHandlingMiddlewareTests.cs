@@ -62,4 +62,23 @@ public class ExceptionHandlingMiddlewareTests
             "An unexpected error occurred. Please try again later.",
             body.RootElement.GetProperty("detail").GetString());
     }
+    [Fact]
+    public async Task InvokeAsync_RequestCancelled_PropagatesCancellation()
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestAborted = new CancellationToken(true)
+        };
+
+        var error = new OperationCanceledException(context.RequestAborted);
+
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => Task.FromException(error),
+            NullLogger<ExceptionHandlingMiddleware>.Instance);
+
+        var exception = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => middleware.InvokeAsync(context));
+
+        Assert.Same(error, exception);
+    }
 }
