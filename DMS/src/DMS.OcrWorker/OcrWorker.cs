@@ -9,6 +9,7 @@ using RabbitMQ.Client.Events;
 using System.Diagnostics;
 using System.Text.Json;
 using Tesseract;
+using DMS.BLL.Exceptions;
 
 namespace DMS.OcrWorker
 {
@@ -150,10 +151,10 @@ namespace DMS.OcrWorker
                         ocrRequest = JsonSerializer.Deserialize<OcrRequest>(
                             ea.Body.Span);
 
-                        if (ocrRequest is null)
+                        if (ocrRequest is null || ocrRequest.DocumentId == Guid.Empty)
                         {
                             throw new JsonException(
-                                "OCR request must not be null.");
+                                "OCR request must contain a valid document ID.");
                         }
 
                         logger.LogInformation(
@@ -277,7 +278,7 @@ namespace DMS.OcrWorker
                             await channel.BasicNackAsync(
                                 ea.DeliveryTag,
                                 multiple: false,
-                                requeue: false);
+                                requeue: ex is FileStorageException && !ea.Redelivered);
                         }
                         catch (Exception nackException)
                         {
