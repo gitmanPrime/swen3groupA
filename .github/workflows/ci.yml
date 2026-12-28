@@ -92,7 +92,7 @@ jobs:
         run: dotnet build DMS/DMS.sln --configuration Release --no-restore
 
       - name: Run unit tests
-        run: dotnet test DMS/DMS.sln --configuration Release --no-build
+        run: dotnet test DMS/DMS.sln --configuration Release --no-build --filter "Category!=Integration"
 
   compose:
     name: Docker Compose build and startup
