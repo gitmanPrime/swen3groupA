@@ -68,12 +68,12 @@
 
         <dl class="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 text-sm border-t border-slate-100 pt-4 dark:border-slate-800">
           <div class="space-y-1">
-            <dt class="font-medium text-slate-400">File name</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">File name</dt>
             <dd class="text-slate-900 font-medium break-all dark:text-slate-100">{{ document.fileName }}</dd>
           </div>
 
           <div class="space-y-1">
-            <dt class="font-medium text-slate-400">Status</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">Status</dt>
             <dd
               class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-inset"
               [ngClass]="document.status === 'PROCESSED'
@@ -89,22 +89,22 @@
           </div>
 
           <div class="space-y-1">
-            <dt class="font-medium text-slate-400">File type</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">File type</dt>
             <dd class="text-slate-900 font-mono text-xs bg-slate-50 px-2 py-1 rounded border border-slate-200 inline-block dark:text-slate-100 dark:bg-slate-800 dark:border-slate-700">{{ document.contentType }}</dd>
           </div>
 
           <div class="space-y-1">
-            <dt class="font-medium text-slate-400">File size</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">File size</dt>
             <dd class="text-slate-900 font-mono text-xs dark:text-slate-100">{{ formatBytes(document.fileSize) }}</dd>
           </div>
 
           <div class="space-y-1 sm:col-span-2">
-            <dt class="font-medium text-slate-400">Uploaded</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">Uploaded</dt>
             <dd class="text-slate-900 dark:text-slate-100">{{ document.uploadedAt | date:'medium' }}</dd>
           </div>
 
           <div class="space-y-1 sm:col-span-2 border-t border-slate-100 pt-3 mt-1 dark:border-slate-800">
-            <dt class="font-medium text-slate-400">Current description</dt>
+            <dt class="font-medium text-slate-600 dark:text-slate-400">Current description</dt>
             <dd class="text-slate-700 italic bg-slate-50/50 p-3 rounded-xl border border-slate-100 dark:text-slate-200 dark:bg-slate-800/50 dark:border-slate-800">{{ document.description || 'No description provided.' }}</dd>
           </div>
         </dl>
@@ -139,7 +139,7 @@
 
       <div class="rounded-2xl border border-red-100 bg-red-50/30 p-6 dark:border-red-900 dark:bg-red-950/30">
         <h3 class="text-base font-bold text-red-900 mb-2 dark:text-red-200">Danger zone</h3>
-        <p class="text-sm text-slate-500 mb-4 dark:text-slate-400">Deleting this document cannot be undone. The file is permanently removed from the server.</p>
+        <p class="text-sm text-slate-600 mb-4 dark:text-slate-400">Deleting this document cannot be undone. The file is permanently removed from the server.</p>
 
         @if (confirmingDelete()) {
           <div role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 mb-4 text-sm text-red-900 space-y-3 animate-fade-in dark:border-red-800 dark:bg-red-950 dark:text-red-200">
@@ -176,7 +176,7 @@
                       [value]="document.description ?? ''"
                       [disabled]="busy()"
                       placeholder="Enter a description…"
-                      class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 placeholder-slate-400 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all resize-none disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-800 dark:focus:border-blue-400"></textarea>
+                      class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 placeholder-slate-600 dark:placeholder-slate-400 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all resize-none disabled:bg-slate-50 disabled:text-slate-400 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-800 dark:focus:border-blue-400"></textarea>
           </div>
 
           <button type="submit" [disabled]="busy()"
@@ -252,9 +252,9 @@
               }
             </div>
           } @else if (allCollections().length === 0) {
-            <p class="text-xs text-slate-400 italic">No collections available yet.</p>
+            <p class="text-xs text-slate-600 dark:text-slate-400 italic">No collections available yet.</p>
           } @else {
-            <p class="text-xs text-slate-400 italic">Not assigned to any collection yet.</p>
+            <p class="text-xs text-slate-600 dark:text-slate-400 italic">Not assigned to any collection yet.</p>
           }
         </div>
       </div>
