@@ -1,6 +1,6 @@
-
 using DMS.BLL.Dtos;
 using DMS.BLL.Interfaces.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,18 +8,57 @@ using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using System.Diagnostics;
 using System.Text.Json;
-using Tesseract;
+using System.Threading.Channels;
 
 namespace DMS.OcrWorker
 {
-    public class OcrWorker(IOptions<RabbitMqOptions> options, ILogger<OcrWorker> logger, IServiceScopeFactory serviceScopeFactory) : BackgroundService
+    public class OcrWorker(
+        IOptions<RabbitMqOptions> options,
+        ILogger<OcrWorker> logger,
+        IServiceScopeFactory serviceScopeFactory) : BackgroundService
     {
         private readonly RabbitMqOptions _options = options.Value;
         private readonly IServiceScopeFactory _serviceScopeFactory = serviceScopeFactory;
 
+        internal sealed record OcrQueueTopology(
+            string ResultExchange,
+            string ResultRoutingKey,
+            string? GenAiQueue);
+
+        internal static OcrQueueTopology ValidateAndBuildTopology(RabbitMqOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+
+            if (string.IsNullOrWhiteSpace(options.ResultQueueName) ||
+                string.Equals(options.QueueName, options.ResultQueueName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "RabbitMQ requires a result queue distinct from the OCR request queue.");
+            }
+
+            var genAiQueue = options.GenAiQueueName;
+            if (!string.IsNullOrWhiteSpace(genAiQueue) &&
+                (string.Equals(genAiQueue, options.QueueName, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(genAiQueue, options.ResultQueueName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("The GenAI queue must be distinct from the OCR queues.");
+            }
+
+            var resultExchange = string.IsNullOrWhiteSpace(genAiQueue)
+                ? string.Empty
+                : $"{options.ResultQueueName}.fanout";
+            var routingKey = resultExchange.Length == 0 ? options.ResultQueueName : string.Empty;
+
+            return new OcrQueueTopology(resultExchange, routingKey, genAiQueue);
+        }
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             logger.LogInformation("OCR Worker is starting...");
+
+            var topology = ValidateAndBuildTopology(_options);
+            var genAiQueue = topology.GenAiQueue;
+            var resultExchange = topology.ResultExchange;
 
             var factory = new ConnectionFactory
             {
@@ -29,18 +68,6 @@ namespace DMS.OcrWorker
                 Password = _options.Password,
                 ClientProvidedName = "dms-ocr-worker"
             };
-
-            if (string.IsNullOrWhiteSpace(_options.ResultQueueName) ||
-                string.Equals(_options.QueueName, _options.ResultQueueName, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    "RabbitMQ requires a result queue distinct from the OCR request queue.");
-            }
-
-            var genAiQueue = _options.GenAiQueueName;
-            var resultExchange = string.IsNullOrWhiteSpace(genAiQueue) ? string.Empty : $"{_options.ResultQueueName}.fanout";
-            if (genAiQueue == _options.QueueName || genAiQueue == _options.ResultQueueName)
-                throw new InvalidOperationException("The GenAI queue must be distinct from the OCR queues.");
 
             IConnection? connection = null;
             IChannel? channel = null;
@@ -134,173 +161,14 @@ namespace DMS.OcrWorker
 
                 var consumer = new AsyncEventingBasicConsumer(channel);
 
-                consumer.ReceivedAsync += async (sender, ea) =>
+                consumer.ReceivedAsync += async (_, ea) =>
                 {
-                    OcrRequest? ocrRequest = null;
-
-                    // Create an isolated temporary directory for each document
-                    var tempDirectory = Path.Combine(
-                        Path.GetTempPath(),
-                        $"dms-ocr-{Guid.NewGuid():N}");
-
-                    try
-                    {
-                        Directory.CreateDirectory(tempDirectory);
-
-                        ocrRequest = JsonSerializer.Deserialize<OcrRequest>(
-                            ea.Body.Span);
-
-                        if (ocrRequest is null)
-                        {
-                            throw new JsonException(
-                                "OCR request must not be null.");
-                        }
-
-                        logger.LogInformation(
-                            "Received OCR request for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
-                            ocrRequest.DocumentId,
-                            _options.QueueName,
-                            ea.DeliveryTag);
-
-                        using var scope = _serviceScopeFactory.CreateScope();
-
-                        var fileStorage = scope.ServiceProvider
-                            .GetRequiredService<IFileStorage>();
-
-                        // Retrieve PDF from storage
-                        var storageKey = ocrRequest.StorageKey;
-                        if (string.IsNullOrWhiteSpace(storageKey))
-                        {
-                            throw new JsonException("OCR request must contain a storage key.");
-                        }
-
-                        using var pdfStream = await fileStorage.OpenReadAsync(
-                            storageKey,
-                            stoppingToken);
-
-                        if (pdfStream is null)
-                        {
-                            throw new FileNotFoundException(
-                                $"Document with key {ocrRequest.StorageKey} could not be found.");
-                        }
-
-                        var tempPdfPath = Path.Combine(
-                            tempDirectory,
-                            "document.pdf");
-
-                        await using (var fileStream = new FileStream(
-                            tempPdfPath,
-                            FileMode.Create,
-                            FileAccess.Write))
-                        {
-                            await pdfStream.CopyToAsync(
-                                fileStream,
-                                stoppingToken);
-                        }
-
-                        logger.LogInformation(
-                            "Successfully retrieved PDF stream for document {DocumentId}.",
-                            ocrRequest.DocumentId);
-
-                        // Convert PDF pages to images
-                        var imagePaths = await ConvertPdfToImagesAsync(
-                            tempPdfPath,
-                            tempDirectory,
-                            stoppingToken);
-
-                        logger.LogInformation(
-                            "Converted PDF into {PageCount} images for document {DocumentId}.",
-                            imagePaths.Count,
-                            ocrRequest.DocumentId);
-
-                        // Perform OCR on all PDF pages
-                        var extractedText = await ExtractTextFromImagesAsync(imagePaths, stoppingToken);
-
-                        logger.LogInformation(
-                            "Successfully performed OCR for document {DocumentId}. Extracted {Length} characters.",
-                            ocrRequest.DocumentId,
-                            extractedText.Length);
-
-                        if (string.IsNullOrWhiteSpace(extractedText))
-                        {
-                            logger.LogWarning(
-                                "OCR produced no text for document {DocumentId}.",
-                                ocrRequest.DocumentId);
-                        }
-
-                        var result = new OcrResult(ocrRequest.DocumentId, extractedText);
-
-                        await channel.BasicPublishAsync(
-                            exchange: resultExchange,
-                            routingKey: resultExchange.Length == 0 ? _options.ResultQueueName : string.Empty,
-                            mandatory: true,
-                            basicProperties: new BasicProperties
-                            {
-                                ContentType = "application/json",
-                                Persistent = true
-                            },
-                            body: JsonSerializer.SerializeToUtf8Bytes(result),
-                            cancellationToken: stoppingToken);
-
-                        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
-                    }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                    {
-                        logger.LogWarning(
-                            "OCR processing cancelled for document {DocumentId}.",
-                            ocrRequest?.DocumentId);
-
-                        try
-                        {
-                            await channel.BasicNackAsync(
-                                ea.DeliveryTag,
-                                multiple: false,
-                                requeue: true);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex,
-                                "Could not requeue cancelled OCR message.");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(
-                            ex,
-                            "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
-                            ocrRequest?.DocumentId,
-                            _options.QueueName,
-                            ea.DeliveryTag);
-
-                        try
-                        {
-                            await channel.BasicNackAsync(
-                                ea.DeliveryTag,
-                                multiple: false,
-                                requeue: false);
-                        }
-                        catch (Exception nackException)
-                        {
-                            logger.LogError(nackException,
-                                "Failed to reject OCR message.");
-                        }
-                    }
-                    finally
-                    {
-                        // Clean up temporary PDF and images
-                        try
-                        {
-                            if (Directory.Exists(tempDirectory))
-                            {
-                                Directory.Delete(tempDirectory, recursive: true);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex,
-                                "Failed to clean up temporary OCR directory.");
-                        }
-                    }
+                    await HandleMessageAsync(
+                        channel,
+                        ea.Body,
+                        ea.DeliveryTag,
+                        topology,
+                        stoppingToken);
                 };
 
                 await channel.BasicConsumeAsync(
@@ -327,8 +195,176 @@ namespace DMS.OcrWorker
             }
         }
 
+        internal async Task HandleMessageAsync(
+            IChannel channel,
+            ReadOnlyMemory<byte> body,
+            ulong deliveryTag,
+            OcrQueueTopology topology,
+            CancellationToken stoppingToken)
+        {
+            OcrRequest? ocrRequest = null;
+
+            // Create an isolated temporary directory for each document
+            var tempDirectory = Path.Combine(
+                Path.GetTempPath(),
+                $"dms-ocr-{Guid.NewGuid():N}");
+
+            try
+            {
+                Directory.CreateDirectory(tempDirectory);
+
+                ocrRequest = JsonSerializer.Deserialize<OcrRequest>(body.Span);
+
+                if (ocrRequest is null)
+                {
+                    throw new JsonException("OCR request must not be null.");
+                }
+
+                logger.LogInformation(
+                    "Received OCR request for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
+                    ocrRequest.DocumentId,
+                    _options.QueueName,
+                    deliveryTag);
+
+                using var scope = _serviceScopeFactory.CreateScope();
+
+                var fileStorage = scope.ServiceProvider
+                    .GetRequiredService<IFileStorage>();
+
+                var storageKey = ocrRequest.StorageKey;
+                if (string.IsNullOrWhiteSpace(storageKey))
+                {
+                    throw new JsonException("OCR request must contain a storage key.");
+                }
+
+                using var pdfStream = await fileStorage.OpenReadAsync(
+                    storageKey,
+                    stoppingToken);
+
+                if (pdfStream is null)
+                {
+                    throw new FileNotFoundException(
+                        $"Document with key {ocrRequest.StorageKey} could not be found.");
+                }
+
+                var tempPdfPath = Path.Combine(
+                    tempDirectory,
+                    "document.pdf");
+
+                await using (var fileStream = new FileStream(
+                    tempPdfPath,
+                    FileMode.Create,
+                    FileAccess.Write))
+                {
+                    await pdfStream.CopyToAsync(
+                        fileStream,
+                        stoppingToken);
+                }
+
+                logger.LogInformation(
+                    "Successfully retrieved PDF stream for document {DocumentId}.",
+                    ocrRequest.DocumentId);
+
+                var imagePaths = await ConvertPdfToImagesAsync(
+                    tempPdfPath,
+                    tempDirectory,
+                    stoppingToken);
+
+                logger.LogInformation(
+                    "Converted PDF into {PageCount} images for document {DocumentId}.",
+                    imagePaths.Count,
+                    ocrRequest.DocumentId);
+
+                var extractedText = await ExtractTextFromImagesAsync(imagePaths, stoppingToken);
+
+                logger.LogInformation(
+                    "Successfully performed OCR for document {DocumentId}. Extracted {Length} characters.",
+                    ocrRequest.DocumentId,
+                    extractedText.Length);
+
+                if (string.IsNullOrWhiteSpace(extractedText))
+                {
+                    logger.LogWarning(
+                        "OCR produced no text for document {DocumentId}.",
+                        ocrRequest.DocumentId);
+                }
+
+                var result = new OcrResult(ocrRequest.DocumentId, extractedText);
+
+                await channel.BasicPublishAsync(
+                    exchange: topology.ResultExchange,
+                    routingKey: topology.ResultRoutingKey,
+                    mandatory: true,
+                    basicProperties: new BasicProperties
+                    {
+                        ContentType = "application/json",
+                        Persistent = true
+                    },
+                    body: JsonSerializer.SerializeToUtf8Bytes(result),
+                    cancellationToken: stoppingToken);
+
+                await channel.BasicAckAsync(deliveryTag, multiple: false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "OCR processing cancelled for document {DocumentId}.",
+                    ocrRequest?.DocumentId);
+
+                try
+                {
+                    await channel.BasicNackAsync(
+                        deliveryTag,
+                        multiple: false,
+                        requeue: true);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Could not requeue cancelled OCR message.");
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
+                    ocrRequest?.DocumentId,
+                    _options.QueueName,
+                    deliveryTag);
+
+                try
+                {
+                    await channel.BasicNackAsync(
+                        deliveryTag,
+                        multiple: false,
+                        requeue: false);
+                }
+                catch (Exception nackException)
+                {
+                    logger.LogError(nackException, "Failed to reject OCR message.");
+                }
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(tempDirectory))
+                    {
+                        Directory.Delete(tempDirectory, recursive: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to clean up temporary OCR directory.");
+                }
+            }
+        }
+
         // Converts all pages of a PDF into PNG images using Ghostscript
-        private static async Task<List<string>> ConvertPdfToImagesAsync(string pdfPath, string outputDirectory, CancellationToken cancellationToken)
+        internal protected virtual async Task<List<string>> ConvertPdfToImagesAsync(
+            string pdfPath,
+            string outputDirectory,
+            CancellationToken cancellationToken)
         {
             var outputPattern = Path.Combine(
                 outputDirectory,
@@ -350,15 +386,11 @@ namespace DMS.OcrWorker
             startInfo.ArgumentList.Add($"-sOutputFile={outputPattern}");
             startInfo.ArgumentList.Add(pdfPath);
 
-            using var process = new Process
-            {
-                StartInfo = startInfo
-            };
+            using var process = new Process { StartInfo = startInfo };
 
             if (!process.Start())
             {
-                throw new InvalidOperationException(
-                    "Failed to start Ghostscript.");
+                throw new InvalidOperationException("Failed to start Ghostscript.");
             }
 
             using var registration = cancellationToken.Register(() =>
@@ -403,7 +435,9 @@ namespace DMS.OcrWorker
         }
 
         // Extracts text from all generated page images using Tesseract.
-        private static async Task<string> ExtractTextFromImagesAsync(List<string> imagePaths, CancellationToken cancellationToken)
+        internal protected virtual async Task<string> ExtractTextFromImagesAsync(
+            List<string> imagePaths,
+            CancellationToken cancellationToken)
         {
             var extractedPages = new List<string>();
 
