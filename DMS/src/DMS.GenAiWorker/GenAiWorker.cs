@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using System.Text.Json;
+using System.Threading.Channels;
 using static DMS.BLL.Dtos.DocumentSummaryResultDto;
 
 namespace DMS.GenAiWorker;
@@ -18,15 +19,131 @@ public class GenAiWorker(
 {
     private readonly RabbitMqOptions _rabbitMqOptions = rabbitMqOptions.Value;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    internal void ValidateQueueConfiguration()
     {
-        logger.LogInformation("GenAiWorker is starting.");
-
         if (string.IsNullOrWhiteSpace(_rabbitMqOptions.SummaryQueueName) ||
             string.Equals(_rabbitMqOptions.QueueName, _rabbitMqOptions.SummaryQueueName, StringComparison.Ordinal))
         {
             throw new InvalidOperationException("RabbitMQ requires a summary queue distinct from the input OCR result queue.");
         }
+    }
+
+    internal async Task HandleMessageAsync(
+        IChannel channel,
+        ReadOnlyMemory<byte> body,
+        ulong deliveryTag,
+        CancellationToken stoppingToken)
+    {
+        OcrResult? ocrResult = null;
+
+        try
+        {
+            ocrResult = JsonSerializer.Deserialize<OcrResult>(body.Span);
+
+            if (ocrResult is null || ocrResult.DocumentId == Guid.Empty)
+            {
+                throw new JsonException("OCR result payload is null or contains an empty DocumentId.");
+            }
+
+            logger.LogInformation(
+                "Received OCR result for document {DocumentId} from queue '{QueueName}' (delivery {DeliveryTag})",
+                ocrResult.DocumentId,
+                _rabbitMqOptions.QueueName,
+                deliveryTag);
+
+            if (string.IsNullOrWhiteSpace(ocrResult.Text))
+            {
+                logger.LogWarning(
+                    "Document {DocumentId} has no extracted text; skipping GenAI summarization.",
+                    ocrResult.DocumentId);
+
+                await channel.BasicAckAsync(deliveryTag, multiple: false);
+                return;
+            }
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var summarizer = scope.ServiceProvider.GetRequiredService<IGenAiSummarizer>();
+
+            logger.LogInformation("Requesting GenAI summary for document {DocumentId}", ocrResult.DocumentId);
+            var summary = await summarizer.SummarizeAsync(ocrResult.Text, stoppingToken);
+            logger.LogInformation("Received GenAI summary for document {DocumentId}", ocrResult.DocumentId);
+
+            var summaryResult = new DocumentSummaryResult(ocrResult.DocumentId, summary);
+
+            await channel.BasicPublishAsync(
+                exchange: string.Empty,
+                routingKey: _rabbitMqOptions.SummaryQueueName,
+                mandatory: true,
+                basicProperties: new BasicProperties
+                {
+                    ContentType = "application/json",
+                    Persistent = true
+                },
+                body: JsonSerializer.SerializeToUtf8Bytes(summaryResult),
+                cancellationToken: stoppingToken);
+
+            await channel.BasicAckAsync(deliveryTag, multiple: false);
+
+            logger.LogInformation(
+                "Published summary for document {DocumentId} to queue '{SummaryQueueName}'.",
+                ocrResult.DocumentId,
+                _rabbitMqOptions.SummaryQueueName);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "GenAI processing cancelled for document {DocumentId}.",
+                ocrResult?.DocumentId);
+
+            try
+            {
+                await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: true);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not requeue cancelled GenAI message.");
+            }
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogError(
+                ex,
+                "GenAI summarization timed out for document {DocumentId} (delivery {DeliveryTag}).",
+                ocrResult?.DocumentId,
+                deliveryTag);
+
+            try
+            {
+                await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: false);
+            }
+            catch (Exception nackException)
+            {
+                logger.LogWarning(nackException, "Failed to reject timed-out GenAI message.");
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to process GenAI summarization for document {DocumentId} (delivery {DeliveryTag}).",
+                ocrResult?.DocumentId,
+                deliveryTag);
+
+            try
+            {
+                await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: false);
+            }
+            catch (Exception nackException)
+            {
+                logger.LogWarning(nackException, "Failed to reject GenAI message.");
+            }
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        logger.LogInformation("GenAiWorker is starting.");
+        ValidateQueueConfiguration();
 
         var factory = new ConnectionFactory
         {
@@ -127,113 +244,8 @@ public class GenAiWorker(
 
             var consumer = new AsyncEventingBasicConsumer(channel);
 
-            consumer.ReceivedAsync += async (_, ea) =>
-            {
-                OcrResult? ocrResult = null;
-
-                try
-                {
-                    ocrResult = JsonSerializer.Deserialize<OcrResult>(ea.Body.Span);
-
-                    if (ocrResult is null || ocrResult.DocumentId == Guid.Empty)
-                    {
-                        throw new JsonException("OCR result payload is null or contains an empty DocumentId.");
-                    }
-
-                    logger.LogInformation(
-                        "Received OCR result for document {DocumentId} from queue '{QueueName}' (delivery {DeliveryTag})",
-                        ocrResult.DocumentId,
-                        _rabbitMqOptions.QueueName,
-                        ea.DeliveryTag);
-
-                    if (string.IsNullOrWhiteSpace(ocrResult.Text))
-                    {
-                        logger.LogWarning(
-                            "Document {DocumentId} has no extracted text; skipping GenAI summarization.",
-                            ocrResult.DocumentId);
-
-                        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
-                        return;
-                    }
-
-                    using var scope = serviceScopeFactory.CreateScope();
-                    var summarizer = scope.ServiceProvider.GetRequiredService<IGenAiSummarizer>();
-
-                    logger.LogInformation("Requesting GenAI summary for document {DocumentId}", ocrResult.DocumentId);
-                    var summary = await summarizer.SummarizeAsync(ocrResult.Text, stoppingToken);
-                    logger.LogInformation("Received GenAI summary for document {DocumentId}", ocrResult.DocumentId);
-
-                    var summaryResult = new DocumentSummaryResult(ocrResult.DocumentId, summary);
-
-                    await channel.BasicPublishAsync(
-                        exchange: string.Empty,
-                        routingKey: _rabbitMqOptions.SummaryQueueName,
-                        mandatory: true,
-                        basicProperties: new BasicProperties
-                        {
-                            ContentType = "application/json",
-                            Persistent = true
-                        },
-                        body: JsonSerializer.SerializeToUtf8Bytes(summaryResult),
-                        cancellationToken: stoppingToken);
-
-                    await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
-
-                    logger.LogInformation(
-                        "Published summary for document {DocumentId} to queue '{SummaryQueueName}'.",
-                        ocrResult.DocumentId,
-                        _rabbitMqOptions.SummaryQueueName);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogWarning(
-                        "GenAI processing cancelled for document {DocumentId}.",
-                        ocrResult?.DocumentId);
-
-                    try
-                    {
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Could not requeue cancelled GenAI message.");
-                    }
-                }
-                catch (TimeoutException ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "GenAI summarization timed out for document {DocumentId} (delivery {DeliveryTag}).",
-                        ocrResult?.DocumentId,
-                        ea.DeliveryTag);
-
-                    try
-                    {
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
-                    }
-                    catch (Exception nackException)
-                    {
-                        logger.LogWarning(nackException, "Failed to reject timed-out GenAI message.");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Failed to process GenAI summarization for document {DocumentId} (delivery {DeliveryTag}).",
-                        ocrResult?.DocumentId,
-                        ea.DeliveryTag);
-
-                    try
-                    {
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
-                    }
-                    catch (Exception nackException)
-                    {
-                        logger.LogWarning(nackException, "Failed to reject GenAI message.");
-                    }
-                }
-            };
+            consumer.ReceivedAsync += (_, ea) =>
+                HandleMessageAsync(channel, ea.Body, ea.DeliveryTag, stoppingToken);
 
             await channel.BasicConsumeAsync(
                 queue: _rabbitMqOptions.QueueName,
