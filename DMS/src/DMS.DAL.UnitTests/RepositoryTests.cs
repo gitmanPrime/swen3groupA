@@ -3,6 +3,7 @@ using DMS.BLL.Interfaces.Repositories;
 using DMS.DAL.Repositories;
 using DMS.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -156,7 +157,7 @@ public partial class RepositoryTests : IClassFixture<SqliteDbFixture>
 
 
     [Fact]
-    public async Task DocumentRepository_SaveChangesAsync_DuplicateKey_ThrowsInvalidOperationException()
+    public async Task DocumentRepository_SaveChangesAsync_DuplicateKey_ThrowsDatabaseException()
     {
         IDocumentRepository repo = new DocumentRepository(_fixture.DbContext);
         var id = Guid.NewGuid();
@@ -170,23 +171,27 @@ public partial class RepositoryTests : IClassFixture<SqliteDbFixture>
         var duplicate = CreateWithId<Document>(id, d => d.FileName = $"dup-{id:N}.pdf");
         await repo.AddAsync(duplicate, CancellationToken.None);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        var error = await Assert.ThrowsAsync<DatabaseException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        Assert.IsType<DbUpdateException>(error.InnerException);
         _fixture.DbContext.ChangeTracker.Clear();
     }
 
-    [Fact]
-    public async Task DocumentRepository_SaveChangesAsync_PostgresUniqueViolation_MapsToConflictException()
+    [Theory]
+    [InlineData(PostgresErrorCodes.UniqueViolation)]
+    [InlineData(PostgresErrorCodes.ForeignKeyViolation)]
+    public async Task DocumentRepository_SaveChangesAsync_PostgresConstraintViolation_MapsToConflictException(string sqlState)
     {
-        var pgEx = TryCreatePostgresException(PostgresErrorCodes.UniqueViolation);
-        if (pgEx is null)
-        {
-            return;
-        }
-
+        var pgEx = new PostgresException("conflict", "ERROR", "ERROR", sqlState);
         var dbUpdateEx = new DbUpdateException("conflict", pgEx);
-        var repo = new DocumentRepository(new ThrowingDbContext(_fixture.DbContext, dbUpdateEx));
+        var options = new DbContextOptionsBuilder<DmsDbContext>()
+            .UseSqlite("DataSource=:memory:")
+            .AddInterceptors(new FailingSaveInterceptor(dbUpdateEx))
+            .Options;
+        await using var context = new DmsDbContext(options);
+        var repo = new DocumentRepository(context);
 
-        await Assert.ThrowsAsync<ConflictException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        var error = await Assert.ThrowsAsync<ConflictException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        Assert.Same(dbUpdateEx, error.InnerException);
     }
 
     [Fact]
@@ -210,7 +215,7 @@ public partial class RepositoryTests : IClassFixture<SqliteDbFixture>
     }
 
     [Fact]
-    public async Task CollectionRepository_SaveChangesAsync_DuplicateKey_ThrowsInvalidOperationException()
+    public async Task CollectionRepository_SaveChangesAsync_DuplicateKey_ThrowsDatabaseException()
     {
         ICollectionRepository repo = new CollectionRepository(_fixture.DbContext);
         var id = Guid.NewGuid();
@@ -224,44 +229,18 @@ public partial class RepositoryTests : IClassFixture<SqliteDbFixture>
         var duplicate = CreateWithId<Collection>(id, c => c.Name = $"col-dup-{id:N}");
         await repo.AddAsync(duplicate, CancellationToken.None);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        var error = await Assert.ThrowsAsync<DatabaseException>(() => repo.SaveChangesAsync(CancellationToken.None));
+        Assert.IsType<DbUpdateException>(error.InnerException);
         _fixture.DbContext.ChangeTracker.Clear();
     }
 
 
-    private static PostgresException? TryCreatePostgresException(string sqlState)
+    private sealed class FailingSaveInterceptor(DbUpdateException error) : SaveChangesInterceptor
     {
-        try
-        {
-            var ctor = typeof(PostgresException).GetConstructor(
-                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
-                binder: null,
-                types: [typeof(string), typeof(string), typeof(string), typeof(string)],
-                modifiers: null);
-
-            if (ctor is not null)
-            {
-                return (PostgresException)ctor.Invoke(["conflict", "ERROR", "ERROR", sqlState]);
-            }
-        }
-        catch
-        {
-            // Fallback unten
-        }
-
-        return null;
-    }
-
-    private sealed class ThrowingDbContext(DmsDbContext inner, Exception toThrow) : DmsDbContext(GetOptions(inner))
-    {
-        private static DbContextOptions<DmsDbContext> GetOptions(DmsDbContext ctx)
-        {
-            var prop = typeof(DbContext).GetProperty("ContextServices", BindingFlags.Instance | BindingFlags.NonPublic);
-            _ = prop;
-            return new DbContextOptions<DmsDbContext>();
-        }
-
-        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-            => Task.FromException<int>(toThrow);
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+            => throw error;
     }
 }

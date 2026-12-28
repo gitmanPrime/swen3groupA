@@ -1,4 +1,5 @@
 ﻿using DMS.BLL.Dtos;
+using DMS.BLL.Exceptions;
 using DMS.BLL.Interfaces.Storage;
 using DMS.OcrWorker;
 using Microsoft.Extensions.DependencyInjection;
@@ -187,7 +188,7 @@ public sealed class OcrWorkerTests
         var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
         var body = Encoding.UTF8.GetBytes("{invalid");
 
-        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 11, topology, CancellationToken.None);
+        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 11, redelivered: false, topology, CancellationToken.None);
 
         Assert.Equal(0, channel.AckCount);
         Assert.Equal(1, channel.NackCount);
@@ -208,11 +209,52 @@ public sealed class OcrWorkerTests
         var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
         var body = Encoding.UTF8.GetBytes("null");
 
-        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 110, topology, CancellationToken.None);
+        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 110, redelivered: false, topology, CancellationToken.None);
 
         Assert.Equal(0, channel.AckCount);
         Assert.Equal(1, channel.NackCount);
         Assert.False(channel.LastNackRequeue);
+    }
+
+    [Fact]
+    public async Task HandleMessageAsync_EmptyDocumentId_RejectsBeforeReadingStorage()
+    {
+        var storageCalled = false;
+        var (sut, provider, _) = CreateSut(new RabbitMqOptions(), new FakeFileStorage((_, _) =>
+        {
+            storageCalled = true;
+            return Task.FromResult<Stream?>(null);
+        }));
+        using var _ = provider;
+        var channel = ChannelProxy.Create();
+        var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.Empty, "doc.pdf", "docs/doc.pdf"));
+
+        await sut.HandleMessageAsync(channel.AsChannel(), body, 18, redelivered: false, topology, CancellationToken.None);
+
+        Assert.False(storageCalled);
+        Assert.Equal(0, channel.AckCount);
+        Assert.Equal(1, channel.NackCount);
+        Assert.False(channel.LastNackRequeue);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task HandleMessageAsync_StorageFailure_RequeuesOnlyFirstDelivery(bool redelivered, bool expectedRequeue)
+    {
+        var (sut, provider, _) = CreateSut(new RabbitMqOptions(),
+            new FakeFileStorage((_, _) => throw new FileStorageException("Storage unavailable", new IOException())));
+        using var _ = provider;
+        var channel = ChannelProxy.Create();
+        var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
+        var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "doc.pdf", "docs/doc.pdf"));
+
+        await sut.HandleMessageAsync(channel.AsChannel(), body, 19, redelivered, topology, CancellationToken.None);
+
+        Assert.Equal(0, channel.AckCount);
+        Assert.Equal(1, channel.NackCount);
+        Assert.Equal(expectedRequeue, channel.LastNackRequeue);
     }
 
     [Fact]
@@ -227,7 +269,7 @@ public sealed class OcrWorkerTests
         var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
         var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "   "));
 
-        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 12, topology, CancellationToken.None);
+        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 12, redelivered: false, topology, CancellationToken.None);
 
         Assert.Equal(0, channel.AckCount);
         Assert.Equal(1, channel.NackCount);
@@ -246,7 +288,7 @@ public sealed class OcrWorkerTests
         var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
         var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "docs/missing.pdf"));
 
-        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 13, topology, CancellationToken.None);
+        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 13, redelivered: false, topology, CancellationToken.None);
 
         Assert.Equal(0, channel.AckCount);
         Assert.Equal(1, channel.NackCount);
@@ -270,7 +312,7 @@ public sealed class OcrWorkerTests
         var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
         var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "docs/doc.pdf"));
 
-        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 15, topology, CancellationToken.None);
+        await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 15, redelivered: false, topology, CancellationToken.None);
 
         Assert.Equal(0, channel.AckCount);
         Assert.Equal(1, channel.NackCount);
@@ -294,7 +336,7 @@ public sealed class OcrWorkerTests
     //    var topology = new OcrWorker.OcrQueueTopology("ocr.results.fanout", string.Empty, "genai.queue");
     //    var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "docs/doc.pdf"));
 
-    //    await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 16, topology, CancellationToken.None);
+    //    await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 16, redelivered: false, topology, CancellationToken.None);
 
     //    Assert.True(
     //        channel.PublishCount == 1,
@@ -324,7 +366,7 @@ public sealed class OcrWorkerTests
     //    var topology = new OcrWorker.OcrQueueTopology(string.Empty, "ocr.results", null);
     //    var body = JsonSerializer.SerializeToUtf8Bytes(new OcrRequest(Guid.NewGuid(), "docs/empty.pdf"));
 
-    //    await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 17, topology, CancellationToken.None);
+    //    await sut.HandleMessageAsync(channel.AsChannel(), body, deliveryTag: 17, redelivered: false, topology, CancellationToken.None);
 
     //    Assert.True(
     //        channel.PublishCount == 1,

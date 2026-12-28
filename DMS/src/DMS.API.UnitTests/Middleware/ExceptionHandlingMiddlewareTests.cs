@@ -15,7 +15,9 @@ public class ExceptionHandlingMiddlewareTests
         [new ValidationException("fileName", "Required."), 400, "Validation Failed"],
         [new MessagingException("RabbitMQ is unavailable."), 503, "Messaging Service Error"],
         [new FileStorageException("Could not store the document.", new IOException()), 503, "Document Storage Unavailable"],
-        [new BadHttpRequestException("Malformed request."), 400, "Bad Request"]
+        [new BadHttpRequestException("Malformed request."), 400, "Bad Request"],
+        [new SearchServiceException("Search failed.", new HttpRequestException()), 503, "Search Service Unavailable"],
+        [new DatabaseException("Database failure.", new Exception()), 500, "Internal Server Error"],
     ];
 
     [Theory]
@@ -59,5 +61,24 @@ public class ExceptionHandlingMiddlewareTests
         Assert.Equal(
             "An unexpected error occurred. Please try again later.",
             body.RootElement.GetProperty("detail").GetString());
+    }
+    [Fact]
+    public async Task InvokeAsync_RequestCancelled_PropagatesCancellation()
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestAborted = new CancellationToken(true)
+        };
+
+        var error = new OperationCanceledException(context.RequestAborted);
+
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => Task.FromException(error),
+            NullLogger<ExceptionHandlingMiddleware>.Instance);
+
+        var exception = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => middleware.InvokeAsync(context));
+
+        Assert.Same(error, exception);
     }
 }

@@ -1,4 +1,5 @@
 using DMS.BLL.Dtos;
+using DMS.BLL.Exceptions;
 using DMS.BLL.Interfaces.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -167,6 +168,7 @@ namespace DMS.OcrWorker
                         channel,
                         ea.Body,
                         ea.DeliveryTag,
+                        ea.Redelivered,
                         topology,
                         stoppingToken);
                 };
@@ -199,6 +201,7 @@ namespace DMS.OcrWorker
             IChannel channel,
             ReadOnlyMemory<byte> body,
             ulong deliveryTag,
+            bool redelivered,
             OcrQueueTopology topology,
             CancellationToken stoppingToken)
         {
@@ -215,9 +218,9 @@ namespace DMS.OcrWorker
 
                 ocrRequest = JsonSerializer.Deserialize<OcrRequest>(body.Span);
 
-                if (ocrRequest is null)
+                if (ocrRequest is null || ocrRequest.DocumentId == Guid.Empty)
                 {
-                    throw new JsonException("OCR request must not be null.");
+                    throw new JsonException("OCR request must contain a valid document ID.");
                 }
 
                 logger.LogInformation(
@@ -337,7 +340,7 @@ namespace DMS.OcrWorker
                     await channel.BasicNackAsync(
                         deliveryTag,
                         multiple: false,
-                        requeue: false);
+                        requeue: ex is FileStorageException && !redelivered);
                 }
                 catch (Exception nackException)
                 {
