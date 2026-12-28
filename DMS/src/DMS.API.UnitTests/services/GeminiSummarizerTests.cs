@@ -3,6 +3,7 @@ using DMS.GenAiWorker;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Xunit;
 
 namespace DMS.API.UnitTests.services;
 
@@ -13,8 +14,11 @@ public class GeminiSummarizerTests
     {
         var calls = 0;
         var handler = new TestHandler(() => ++calls == 1
-            ? new(HttpStatusCode.TooManyRequests)
-            : new(HttpStatusCode.OK) { Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"summary\"}]}}]}") });
+            ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            : new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"candidates":[{"content":{"parts":[{"text":"summary"}]}}]}""")
+            });
 
         var result = await CreateSummarizer(handler).SummarizeAsync("document");
 
@@ -55,9 +59,14 @@ public class GeminiSummarizerTests
     public async Task DoesNotRetryWhenCancelled()
     {
         using var cancellation = new CancellationTokenSource();
-        var handler = new TestHandler(() => { cancellation.Cancel(); throw new OperationCanceledException(); });
+        var handler = new TestHandler(() =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException();
+        });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateSummarizer(handler).SummarizeAsync("document", cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateSummarizer(handler).SummarizeAsync("document", cancellation.Token));
         Assert.Equal(1, handler.Calls);
     }
 
@@ -67,7 +76,10 @@ public class GeminiSummarizerTests
         var calls = 0;
         var handler = new TestHandler(() => ++calls == 1
             ? throw new TaskCanceledException("Request timed out")
-            : new(HttpStatusCode.OK) { Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"summary\"}]}}]}") });
+            : new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"candidates":[{"content":{"parts":[{"text":"summary"}]}}]}""")
+            });
 
         Assert.Equal("summary", await CreateSummarizer(handler).SummarizeAsync("document"));
         Assert.Equal(2, handler.Calls);
@@ -75,7 +87,7 @@ public class GeminiSummarizerTests
 
     private static GeminiSummarizer CreateSummarizer(TestHandler handler)
     {
-        var factory = new Moq.Mock<IHttpClientFactory>();
+        var factory = new Mock<IHttpClientFactory>();
         factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient(handler));
         return new GeminiSummarizer(factory.Object, Options.Create(new GenAiOptions { ApiKey = "test" }), NullLogger<GeminiSummarizer>.Instance);
     }

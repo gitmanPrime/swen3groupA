@@ -12,7 +12,12 @@
     <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.0" />
   </ItemGroup>
 
-  <ItemGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="DMS.GenAiWorker.UnitTests" />
+	</ItemGroup>
+
+
+	<ItemGroup>
     <ProjectReference Include="..\DMS.API\DMS.API.csproj" />
   </ItemGroup>
 
