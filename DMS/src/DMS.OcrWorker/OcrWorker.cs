@@ -306,6 +306,8 @@ namespace DMS.OcrWorker
                     body: JsonSerializer.SerializeToUtf8Bytes(result),
                     cancellationToken: stoppingToken);
 
+                logger.LogInformation("Published OCR result for document {DocumentId} to exchange {Exchange} with routing key {RoutingKey}",
+                    ocrRequest.DocumentId, topology.ResultExchange, topology.ResultRoutingKey);
                 await channel.BasicAckAsync(deliveryTag, multiple: false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -323,17 +325,18 @@ namespace DMS.OcrWorker
                 }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Could not requeue cancelled OCR message.");
+                    logger.LogWarning(ex, "Could not requeue cancelled OCR message for document {DocumentId} (delivery {DeliveryTag})", ocrRequest?.DocumentId, deliveryTag);
                 }
             }
             catch (Exception ex)
             {
                 logger.LogError(
                     ex,
-                    "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
+                    "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag}); requeue: {Retry}",
                     ocrRequest?.DocumentId,
                     _options.QueueName,
-                    deliveryTag);
+                    deliveryTag,
+                    ex is FileStorageException && !redelivered);
 
                 try
                 {
@@ -344,7 +347,7 @@ namespace DMS.OcrWorker
                 }
                 catch (Exception nackException)
                 {
-                    logger.LogError(nackException, "Failed to reject OCR message.");
+                    logger.LogError(nackException, "Failed to reject OCR message for document {DocumentId} (delivery {DeliveryTag})", ocrRequest?.DocumentId, deliveryTag);
                 }
             }
             finally
@@ -358,7 +361,7 @@ namespace DMS.OcrWorker
                 }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Failed to clean up temporary OCR directory.");
+                    logger.LogWarning(ex, "Failed to clean up temporary OCR directory for document {DocumentId}", ocrRequest?.DocumentId);
                 }
             }
         }
