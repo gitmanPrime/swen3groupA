@@ -32,6 +32,9 @@ public sealed class DocumentSummaryConsumer(
                 if (result is null || result.DocumentId == Guid.Empty || string.IsNullOrWhiteSpace(result.Summary))
                     throw new JsonException("A document ID and a non-empty summary are required.");
 
+                logger.LogInformation("Received summary for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag})",
+                    result.DocumentId, queue, delivery.DeliveryTag);
+
                 await using var scope = scopes.CreateAsyncScope();
                 var documents = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
                 var updated = await documents.SaveSummaryAsync(result.DocumentId, result.Summary, stoppingToken);
@@ -43,10 +46,10 @@ public sealed class DocumentSummaryConsumer(
                 else
                     logger.LogInformation("Saved summary for document {DocumentId}", result.DocumentId);
             }
-            catch (JsonException exception)
+            catch (JsonException)
             {
                 logger.LogWarning(
-                    exception, "Discarding invalid summary for document {DocumentId} (delivery {DeliveryTag})",
+                    "Discarding invalid summary for document {DocumentId} (delivery {DeliveryTag})",
                     result?.DocumentId, delivery.DeliveryTag);
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, stoppingToken);
                 return;
@@ -68,6 +71,7 @@ public sealed class DocumentSummaryConsumer(
         };
 
         await channel.BasicConsumeAsync(queue, autoAck: false, consumer, stoppingToken);
+        logger.LogInformation("Summary consumer is listening to queue {QueueName}", queue);
         await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
     }
 }
