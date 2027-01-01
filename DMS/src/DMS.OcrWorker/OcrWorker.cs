@@ -331,12 +331,11 @@ namespace DMS.OcrWorker
             catch (Exception ex)
             {
                 logger.LogError(
-                    ex,
-                    "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag}); requeue: {Retry}",
+                    "Failed to process OCR message for document {DocumentId} from queue {QueueName} (delivery {DeliveryTag}); requeue: {Retry}; error type {ErrorType}",
                     ocrRequest?.DocumentId,
                     _options.QueueName,
                     deliveryTag,
-                    ex is FileStorageException && !redelivered);
+                    ex is FileStorageException && !redelivered, ex.GetType().Name);
 
                 try
                 {

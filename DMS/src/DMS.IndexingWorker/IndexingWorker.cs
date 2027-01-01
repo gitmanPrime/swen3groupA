@@ -110,8 +110,8 @@ internal sealed class IndexingWorker(
             exception is (JsonException or HttpRequestException or OperationCanceledException))
         {
             logger.LogError(
-                "Could not index document {DocumentId} from delivery {DeliveryTag}. Sending it to {FailedQueue}",
-                result?.DocumentId, delivery.DeliveryTag, failedQueue);
+                "Could not index document {DocumentId} from delivery {DeliveryTag}. Sending it to {FailedQueue}; error type {ErrorType}",
+                result?.DocumentId, delivery.DeliveryTag, failedQueue, exception.GetType().Name);
 
             await channel.BasicPublishAsync(
                 exchange: string.Empty,

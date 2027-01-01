@@ -83,7 +83,7 @@ public class DocumentService : IDocumentService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to publish OCR request for document {DocumentId}", document.Id);
+            _logger.LogError("Failed to publish OCR request for document {DocumentId}; error type {ErrorType}", document.Id, ex.GetType().Name);
             throw new InvalidOperationException("Document was saved, but queuing for OCR processing failed.", ex);
         }
 

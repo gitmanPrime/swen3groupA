@@ -61,8 +61,8 @@ public sealed class DocumentSummaryConsumer(
             catch (Exception exception)
             {
                 logger.LogError(
-                    exception, "Could not save summary for document {DocumentId} (delivery {DeliveryTag}). Retrying: {Retry}",
-                    result?.DocumentId, delivery.DeliveryTag, !delivery.Redelivered);
+                    "Could not save summary for document {DocumentId} (delivery {DeliveryTag}). Retrying: {Retry}; error type {ErrorType}",
+                    result?.DocumentId, delivery.DeliveryTag, !delivery.Redelivered, exception.GetType().Name);
                 await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: !delivery.Redelivered, stoppingToken);
                 return;
             }
