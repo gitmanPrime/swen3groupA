@@ -88,7 +88,8 @@ namespace DMS.GenAiWorker
                        (int)http.StatusCode.GetValueOrDefault() >= 500))))
                 {
                     logger.LogWarning(
-                        exception, "Temporary GenAI request failure on attempt {Attempt}. Retrying.", attempt);
+                        "Temporary GenAI request failure on attempt {Attempt} for model {Model} (status {StatusCode}). Retrying.",
+                        attempt, _options.Model, (exception as HttpRequestException)?.StatusCode);
                     await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
                 }
             }
@@ -116,9 +117,9 @@ namespace DMS.GenAiWorker
                         _options.Model);
                     throw new TimeoutException($"Gemini API request timed out after {client.Timeout.TotalSeconds} seconds.");
                 }
-                catch (HttpRequestException ex)
+                catch (HttpRequestException)
                 {
-                    logger.LogError(ex, "Network or HTTP error while calling Gemini API for model {Model}.", _options.Model);
+                    logger.LogError("Network or HTTP error while calling Gemini API for model {Model}.", _options.Model);
                     throw;
                 }
 
@@ -138,10 +139,9 @@ namespace DMS.GenAiWorker
                     if (!response.IsSuccessStatusCode)
                     {
                         logger.LogError(
-                            "Gemini API request failed with status {StatusCode} ({ReasonPhrase}). Response body length: {BodyLength}.",
+                            "Gemini API request failed with status {StatusCode} for model {Model}.",
                             (int)response.StatusCode,
-                            response.ReasonPhrase ?? "Unknown",
-                            responseBody.Length);
+                            _options.Model);
 
                         throw new HttpRequestException(
                             $"Gemini API request failed with status {(int)response.StatusCode} ({response.ReasonPhrase}).",
@@ -192,7 +192,7 @@ namespace DMS.GenAiWorker
             }
             catch (JsonException ex)
             {
-                logger.LogError(ex, "Failed to parse JSON response from Gemini API.");
+                logger.LogError("Failed to parse JSON response from Gemini API.");
                 throw new InvalidOperationException("Gemini API returned malformed JSON.", ex);
             }
 
