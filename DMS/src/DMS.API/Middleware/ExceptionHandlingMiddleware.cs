@@ -42,17 +42,15 @@ public class ExceptionHandlingMiddleware
         }
         catch (FileStorageException ex)
         {
-            _logger.LogError(ex, "Document storage failed while processing {Method} {Path}",
-                context.Request.Method, context.Request.Path);
+            _logger.LogError("Document storage failed while processing {Method} (request {RequestId}, error {ErrorType})",
+                context.Request.Method, context.TraceIdentifier, ex.GetType().Name);
             await WriteProblemAsync(context, StatusCodes.Status503ServiceUnavailable, "Document Storage Unavailable", ex.Message);
         }
         catch (SearchServiceException ex)
         {
             _logger.LogError(
-                ex,
-                "Document search failed while processing {Method} {Path}",
-                context.Request.Method,
-                context.Request.Path);
+                "Document search failed while processing {Method} (request {RequestId}, error {ErrorType})",
+                context.Request.Method, context.TraceIdentifier, ex.GetType().Name);
 
             await WriteProblemAsync(
                 context,
@@ -71,10 +69,8 @@ public class ExceptionHandlingMiddleware
         catch (Exception ex)
         {
             _logger.LogError(
-                ex,
-                "An unhandled exception occurred while processing {Method} {Path}",
-                context.Request.Method,
-                context.Request.Path);
+                "An unhandled exception occurred while processing {Method} (request {RequestId}, error {ErrorType})",
+                context.Request.Method, context.TraceIdentifier, ex.GetType().Name);
             await WriteProblemAsync(
                 context,
                 StatusCodes.Status500InternalServerError,

@@ -82,12 +82,11 @@ public class GenAiWorker(
                 body: JsonSerializer.SerializeToUtf8Bytes(summaryResult),
                 cancellationToken: stoppingToken);
 
-            await channel.BasicAckAsync(deliveryTag, multiple: false);
-
             logger.LogInformation(
                 "Published summary for document {DocumentId} to queue '{SummaryQueueName}'.",
                 ocrResult.DocumentId,
                 _rabbitMqOptions.SummaryQueueName);
+            await channel.BasicAckAsync(deliveryTag, multiple: false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -101,7 +100,7 @@ public class GenAiWorker(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Could not requeue cancelled GenAI message.");
+                logger.LogWarning(ex, "Could not requeue cancelled GenAI message for document {DocumentId} (delivery {DeliveryTag})", ocrResult?.DocumentId, deliveryTag);
             }
         }
         catch (TimeoutException ex)
@@ -118,16 +117,16 @@ public class GenAiWorker(
             }
             catch (Exception nackException)
             {
-                logger.LogWarning(nackException, "Failed to reject timed-out GenAI message.");
+                logger.LogWarning(nackException, "Failed to reject timed-out GenAI message for document {DocumentId} (delivery {DeliveryTag})", ocrResult?.DocumentId, deliveryTag);
             }
         }
         catch (Exception ex)
         {
             logger.LogError(
-                ex,
-                "Failed to process GenAI summarization for document {DocumentId} (delivery {DeliveryTag}).",
+                "Failed to process GenAI summarization for document {DocumentId} (delivery {DeliveryTag}); error type {ErrorType}.",
                 ocrResult?.DocumentId,
-                deliveryTag);
+                deliveryTag,
+                ex.GetType().Name);
 
             try
             {
@@ -135,7 +134,7 @@ public class GenAiWorker(
             }
             catch (Exception nackException)
             {
-                logger.LogWarning(nackException, "Failed to reject GenAI message.");
+                logger.LogWarning(nackException, "Failed to reject GenAI message for document {DocumentId} (delivery {DeliveryTag})", ocrResult?.DocumentId, deliveryTag);
             }
         }
     }

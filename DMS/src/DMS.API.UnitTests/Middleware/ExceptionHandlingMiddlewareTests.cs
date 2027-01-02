@@ -3,6 +3,7 @@ using DMS.API.Middleware;
 using DMS.BLL.Exceptions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace DMS.API.UnitTests.Middleware;
 
@@ -62,6 +63,40 @@ public class ExceptionHandlingMiddlewareTests
             "An unexpected error occurred. Please try again later.",
             body.RootElement.GetProperty("detail").GetString());
     }
+    [Fact]
+    public async Task InvokeAsync_UnexpectedException_LogsRequestIdWithoutExceptionDetails()
+    {
+        var context = new DefaultHttpContext { TraceIdentifier = "request-123" };
+        context.Response.Body = new MemoryStream();
+        var logger = new RecordingLogger();
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => Task.FromException(new IOException("secret document content")), logger);
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(LogLevel.Error, logger.Level);
+        Assert.Contains("request-123", logger.Message);
+        Assert.Contains("IOException", logger.Message);
+        Assert.DoesNotContain("secret document content", logger.Message);
+        Assert.Null(logger.Exception);
+    }
+
+    private sealed class RecordingLogger : ILogger<ExceptionHandlingMiddleware>
+    {
+        public LogLevel Level { get; private set; }
+        public string Message { get; private set; } = "";
+        public Exception? Exception { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Level = logLevel;
+            Message = formatter(state, exception);
+            Exception = exception;
+        }
+    }
+
     [Fact]
     public async Task InvokeAsync_RequestCancelled_PropagatesCancellation()
     {

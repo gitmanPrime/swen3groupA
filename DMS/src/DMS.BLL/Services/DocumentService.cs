@@ -58,6 +58,7 @@ public class DocumentService : IDocumentService
         var storedFile = await _storage.SaveAsync(content, fileName, cancellationToken);
 
         var document = new Document(fileName.Trim(), normalizedContentType, fileSize, storedFile.Key, NormalizeDescription(description));
+        _logger.LogDebug("Stored file for document {DocumentId}; saving metadata", document.Id);
 
         await _documents.AddAsync(document, cancellationToken);
         await _documents.SaveChangesAsync(cancellationToken);
@@ -73,6 +74,7 @@ public class DocumentService : IDocumentService
         }
         catch (MessagingException)
         {
+            _logger.LogWarning("Document {DocumentId} was saved but could not be queued for OCR", document.Id);
             throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -81,7 +83,7 @@ public class DocumentService : IDocumentService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to publish OCR request for document {DocumentId}", document.Id);
+            _logger.LogError("Failed to publish OCR request for document {DocumentId}; error type {ErrorType}", document.Id, ex.GetType().Name);
             throw new InvalidOperationException("Document was saved, but queuing for OCR processing failed.", ex);
         }
 
@@ -142,6 +144,7 @@ public class DocumentService : IDocumentService
         if (updated == 0)
             throw new NotFoundException("Document", id);
 
+        _logger.LogInformation("Saved summary for document {DocumentId}", id);
         return await GetByIdAsync(id, cancellationToken);
     }
 
@@ -154,8 +157,8 @@ public class DocumentService : IDocumentService
         if (content is null)
         {
             _logger.LogWarning(
-                "Stored file for document {DocumentId} (key {StorageKey}) is missing",
-                document.Id, document.StorageKey);
+                "Stored file for document {DocumentId} is missing",
+                document.Id);
             throw new NotFoundException($"The stored file for document '{id}' is missing.");
         }
 

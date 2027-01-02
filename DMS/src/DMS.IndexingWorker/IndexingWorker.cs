@@ -100,6 +100,8 @@ internal sealed class IndexingWorker(
                 throw new JsonException("OCR result requires a document ID and text.");
             }
 
+            logger.LogInformation("Received OCR result for indexing document {DocumentId} (delivery {DeliveryTag})",
+                result.DocumentId, delivery.DeliveryTag);
             await IndexWithRetryAsync(result, cancellationToken);
             logger.LogInformation("Indexed OCR result for document {DocumentId}", result.DocumentId);
         }
@@ -107,9 +109,9 @@ internal sealed class IndexingWorker(
             !cancellationToken.IsCancellationRequested &&
             exception is (JsonException or HttpRequestException or OperationCanceledException))
         {
-            logger.LogError(exception,
-                "Could not index document {DocumentId} from delivery {DeliveryTag}. Sending it to {FailedQueue}",
-                result?.DocumentId, delivery.DeliveryTag, failedQueue);
+            logger.LogError(
+                "Could not index document {DocumentId} from delivery {DeliveryTag}. Sending it to {FailedQueue}; error type {ErrorType}",
+                result?.DocumentId, delivery.DeliveryTag, failedQueue, exception.GetType().Name);
 
             await channel.BasicPublishAsync(
                 exchange: string.Empty,
@@ -122,6 +124,8 @@ internal sealed class IndexingWorker(
                 },
                 body: delivery.Body,
                 cancellationToken: cancellationToken);
+            logger.LogInformation("Published failed indexing delivery {DeliveryTag} for document {DocumentId} to queue {QueueName}",
+                delivery.DeliveryTag, result?.DocumentId, failedQueue);
         }
 
         await channel.BasicAckAsync(
